@@ -189,8 +189,8 @@ struct State
     GraphicsOptionsSetAtmosphereFn setAtmosphere{};
     bool atmosphereResolved{}, atmosphereSent{};
     GraphicsOptionsAtmosphereV4 atmosphere{};
-    // True when the next atmosphere sent should show at once: a Test Tour step or restore, the first weather after a
-    // load, or Weather Transition Instant.
+    // True when the next atmosphere sent should show at once: a Test Tour step or restore, Set Weather or Set Time,
+    // the first weather after a load, or Weather Transition Instant.
     bool instantAtmosphere{};
     // Direction the wind blows towards, in radians from world x, drifting slowly.
     float windAngle{};
@@ -482,8 +482,8 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
     if (state.atmosphereSent && instant && !reportedInstant)
     {
         reportedInstant = true;
-        logFile.Write("Sent the Graphics Options atmosphere to show at once, for a Test Tour step, a load or "
-            "Weather Transition Instant.");
+        logFile.Write("Sent the Graphics Options atmosphere to show at once, for a Test Tour step, a cheat, a load "
+            "or Weather Transition Instant.");
     }
 }
 
@@ -849,6 +849,10 @@ void Update(BYTE* environment)
 
     // Set Weather and the Test Tour hold a weather in every biome until Cycle is chosen, over scripted holds too.
     // Cycle then picks the next weather.
+    // Set Weather and Set Time show at once, like a tour step.
+    const bool cheatSnap = cheats::TakeInstant();
+    if (cheatSnap)
+        state.snap = true;
     const int want = TourStep() ? static_cast<int>(TourStep()->kind) : cheats::Current().weather;
     if (want != state.forced)
     {
@@ -868,6 +872,11 @@ void Update(BYTE* environment)
     const bool driveWeather = forced || (options.weather && !hold);
     BeginTransition({state.to, driveWeather, forced, options.lighting});
     state.snap = false;
+    if (cheatSnap)
+    {
+        state.transition.progress = 1;
+        state.instantAtmosphere = true;
+    }
     state.transition.Advance(dt);
     Look look = Combine(state.biomes, state.to, state.to, 1, driveWeather, options.lighting, forced);
     // The game owns the cover while the weather is not driven, so a change back fades from the game's.
@@ -876,7 +885,17 @@ void Update(BYTE* environment)
     state.applied = state.transition.Apply(look);
     const Look& a = state.applied;
     // Rain washes the haze out, recovering over about 10 minutes.
-    state.washed = std::max(std::clamp(a.rain * (1.0f - a.dust), 0.0f, 1.0f), state.washed * std::exp(-dt / 600.0f));
+    const float rainNow = std::clamp(a.rain * (1.0f - a.dust), 0.0f, 1.0f);
+    state.washed = cheatSnap ? rainNow : std::max(rainNow, state.washed * std::exp(-dt / 600.0f));
+    if (cheatSnap)
+    {
+        state.particleLogUntil = state.elapsed + 5.0f;
+        char line[200];
+        std::snprintf(line, sizeof(line), "Cheat applied at once: %s in %s at %05.2f h, cover %.2f, rain %.2f, snow "
+            "%.2f, dust %.2f, fog x%.2f, light %.2f.", KindName(state.to), BiomeName(state.biomes.Dominant()), Hour(),
+            a.cover, a.rain, a.snow, a.dust, a.fogDensity, a.light);
+        logFile.Write(line);
+    }
 
     if (driveWeather)
     {
@@ -965,7 +984,11 @@ void __fastcall ClockTick(BYTE* clock, void*)
     const auto tick = reinterpret_cast<void(__thiscall*)(BYTE*)>(nextClockTick);
     const float setHour = cheats::TakeHour();
     if (setHour >= 0)
+    {
         Field<float>(clock, ClockHour) = setHour;
+        // The haze follows the hour, so the next atmosphere sent shows at once.
+        state.instantAtmosphere = true;
+    }
     const auto c = cheats::Current();
     // The Test Tour holds the clock for its shots.
     const bool freeze = c.freeze || run.active;

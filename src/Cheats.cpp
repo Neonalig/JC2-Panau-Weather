@@ -12,7 +12,7 @@ namespace
 {
 std::atomic<float> pendingHour{-1.0f};
 std::atomic<int> weatherChoice{-1}, biomeChoice{-1}, speedChoice{}, tourChoice{-1}, shownHour{12};
-std::atomic<bool> frozen{};
+std::atomic<bool> frozen{}, instant{};
 Log logLine{};
 constexpr float kSpeeds[]{1, 10, 60};
 constexpr const char* kSpeedLabels[]{"1x", "10x", "60x"};
@@ -28,6 +28,7 @@ std::int32_t __cdecl GetWeather(void*) { return weatherChoice + 1; }
 void __cdecl SetWeather(void*, std::int32_t value)
 {
     weatherChoice = value - 1;
+    instant = true;
     Write("Cheat: Set Weather to %s.", value ? weather::KindName(static_cast<weather::Kind>(value - 1)) : "Cycle");
 }
 
@@ -57,6 +58,7 @@ void __cdecl SetHour(void*, float value)
 {
     shownHour = static_cast<int>(value);
     pendingHour = value;
+    instant = true;
     char line[48];
     std::snprintf(line, sizeof(line), "Cheat: Set Time to %02d:00.", shownHour.load());
     logLine(line);
@@ -166,6 +168,11 @@ void ShowTour(const char* step)
 void RequestHour(float hour)
 {
     pendingHour = hour;
+}
+
+bool TakeInstant()
+{
+    return instant.exchange(false);
 }
 
 float TakeHour()

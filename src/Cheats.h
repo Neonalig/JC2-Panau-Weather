@@ -28,6 +28,10 @@ int TakeTour();
 /// <remarks>Null ends the tour: the page shows the start rows again and the lock is released.</remarks>
 void ShowTour(const char* step);
 
+/// <summary>Returns true once after Set Weather or Set Time is chosen, and clears it.</summary>
+/// <remarks>The weather and hour chosen are visible to Current and TakeHour before this returns true.</remarks>
+bool TakeInstant();
+
 /// <summary>Sets the clock to an hour on its next tick.</summary>
 void RequestHour(float hour);
 
