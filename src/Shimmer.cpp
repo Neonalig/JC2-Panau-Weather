@@ -17,8 +17,13 @@ using Microsoft::WRL::ComPtr;
 // target that the game's linear depth pass fills with the distance along the camera axis. A render texture keeps
 // its texture at +0 and shader resource view at +8 (0x950420).
 constexpr DWORD kRenderEngine = 0xD91AB4, kDepthCopy = 0x15C, kRenderTexture = 0, kRenderTextureView = 8;
-// Camera manager at 0x11919F4: active camera at +0x10, world matrix at +0x24, projection at +0xA4.
-constexpr DWORD kCameraWorld = 0xD919F4, kCamera = 0x10, kCameraTransform = 0x24, kCameraProjection = 0xA4;
+// Camera manager at 0x11919F4. Its current camera getter (0x942830) returns the override camera at +0xC when set,
+// else the active camera at +0x10. A camera keeps its world matrix at +0x24 and its vertical field of view in radians
+// at +0x618 (0x92C620).
+constexpr DWORD kCameraWorld = 0xD919F4, kCameraOverride = 0xC, kCamera = 0x10, kCameraTransform = 0x24;
+constexpr DWORD kCameraFieldOfView = 0x618;
+// Far end of the linear depth range, in metres.
+constexpr float kFarPlane = 50000.0f;
 
 // Distant pixels, and the sky in a thin band at the horizon, sample the scene at a rising sine offset. A sample that
 // lands on something nearer keeps the pixel, so shimmer never pulls near objects into the distance.
@@ -236,7 +241,9 @@ ID3D10ShaderResourceView* LinearDepth()
 bool ReadView(ID3D10ShaderResourceView*& depth, Constants& constants)
 {
     const auto* cameras = Read<const BYTE*>(gameImage, kCameraWorld);
-    const auto* camera = cameras ? Read<const BYTE*>(cameras, kCamera) : nullptr;
+    const auto* camera = cameras ? Read<const BYTE*>(cameras, kCameraOverride) : nullptr;
+    if (!camera && cameras)
+        camera = Read<const BYTE*>(cameras, kCamera);
     if (!camera)
     {
         Skip(1, "Heat shimmer found no camera and waits for one.");
@@ -245,12 +252,12 @@ bool ReadView(ID3D10ShaderResourceView*& depth, Constants& constants)
     depth = LinearDepth();
     if (!depth)
         return false;
-    float m[16], p[16];
+    float m[16];
     std::memcpy(m, camera + kCameraTransform, sizeof(m));
-    std::memcpy(p, camera + kCameraProjection, sizeof(p));
-    // Sky from 95% of the far plane, the view distance at clip depth 1.
-    const float farPlane = std::fabs((p[14] - p[15]) / (p[11] - p[10]));
-    constants.depthTerms[0] = std::isfinite(farPlane) ? std::min(0.95f * farPlane, 1e6f) : 1e6f;
+    const float fieldOfView = Read<float>(camera, kCameraFieldOfView);
+    if (!std::isfinite(fieldOfView) || fieldOfView < 0.05f || fieldOfView > 3.0f)
+        return false;
+    constants.depthTerms[0] = 0.95f * kFarPlane;
     // Horizon row: the level direction ahead of the camera, projected. Rows are right, up and back.
     const float forward[3]{-m[8], 0.0f, -m[10]};
     const float length = std::sqrt(forward[0] * forward[0] + forward[2] * forward[2]);
@@ -258,12 +265,11 @@ bool ReadView(ID3D10ShaderResourceView*& depth, Constants& constants)
     if (length > 1e-3f)
     {
         const float h[3]{forward[0] / length, 0.0f, forward[2] / length};
-        const float vx = h[0] * m[0] + h[2] * m[2], vy = h[0] * m[4] + h[2] * m[6], vz = h[0] * m[8] + h[2] * m[10];
-        const float w = vx * p[3] + vy * p[7] + vz * p[11];
-        if (w > 1e-4f)
-            constants.wave[2] = 0.5f - 0.5f * (vx * p[1] + vy * p[5] + vz * p[9]) / w;
+        const float vy = h[0] * m[4] + h[2] * m[6], vz = h[0] * m[8] + h[2] * m[10];
+        if (-vz > 1e-4f)
+            constants.wave[2] = 0.5f - 0.5f * vy / (-vz * std::tan(0.5f * fieldOfView));
     }
-    return std::isfinite(constants.wave[2]) && p[11] != 0.0f;
+    return std::isfinite(constants.wave[2]);
 }
 
 void __cdecl BeforeHud(ID3D10Device* device, ID3D10Texture2D* scene)

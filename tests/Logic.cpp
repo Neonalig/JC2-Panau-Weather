@@ -152,7 +152,7 @@ Biomes Only(Biome biome)
     return biomes;
 }
 
-GraphicsOptionsAtmosphereV1 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0)
+GraphicsOptionsAtmosphereV2 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0)
 {
     return AtmosphereFor(Combine(Only(biome), kind, kind, 1, true, true), true, heat, washed);
 }
@@ -168,8 +168,15 @@ void Atmosphere()
         Near(storm.fogColor[0], storm.fogColor[2], 0.1f), "storms are overcast and grey");
     Check(AirOf(Biome::Temperate, Kind::Overcast).cloudCoverage > 0.7f, "overcast is high cloud");
     const auto fog = AirOf(Biome::Temperate, Kind::Fog);
-    Check(fog.cloudCoverage > 0.4f && fog.cloudCoverage < 0.7f && fog.fogDensity > 3 && fog.haze > 1.5f,
+    Check(fog.cloudCoverage > 0.4f && fog.cloudCoverage < 0.7f && fog.fogDensity > 30 && fog.haze > 1.5f,
         "fog is medium cloud, dense and hazy");
+    Check(fog.fogHeight <= 0.3f && fog.fogHeight >= 0.05f, "fog weather settles low");
+    Check(clear.fogHeight == 1 && clear.fogDensity == 1, "clear keeps the stock fog height");
+    Check(AirOf(Biome::Snow, Kind::Blizzard).fogHeight < 0.5f && AirOf(Biome::Desert, Kind::Sandstorm).fogHeight < 0.5f,
+        "blizzards and sandstorms sit low");
+    const auto rainy = AirOf(Biome::Temperate, Kind::Rain);
+    Check(rainy.fogDensity > 1 && rainy.fogDensity < 10 && rainy.fogHeight > 0.6f, "rain thickens the fog a little");
+    Check(AirOf(Biome::Desert, Kind::Sandstorm).fogDensity <= 50, "fog density stays in range");
     const auto snow = AirOf(Biome::Snow, Kind::Clear);
     Check(snow.fogColor[0] > 0.8f && snow.fogColor[2] > 0.8f && snow.fogColorWeight > 0.3f && snow.fogDensity > 1.5f,
         "snow fog is white and thick");
@@ -193,7 +200,8 @@ void Atmosphere()
     const auto held = AtmosphereFor(Combine(Only(Biome::Snow), Kind::Clear, Kind::Clear, 1, false, true), false, 0, 0);
     Check(held.cloudCoverage < 0 && held.fogColorWeight > 0.3f, "without the cycle clouds follow the game's rain");
     const auto stock = AtmosphereFor(Combine(Biomes{}, Kind::Clear, Kind::Clear, 1, false, false), false, 0, 0);
-    Check(stock.fogDensity == 1 && stock.fogColorWeight == 0 && stock.haze == 1 && stock.cloudCoverage < 0,
+    Check(stock.fogDensity == 1 && stock.fogColorWeight == 0 && stock.haze == 1 && stock.cloudCoverage < 0 &&
+        stock.fogHeight == 1,
         "vanilla is the stock atmosphere");
 }
 
