@@ -155,6 +155,41 @@ void Blending()
     Check(Near(towards.share[static_cast<int>(Biome::Desert)], 0.1f, 1e-5f), "biomes blend over time");
 }
 
+void Transitions()
+{
+    const Look clear = KindLook(Kind::Clear), storm = KindLook(Kind::Thunderstorm);
+    Transition change;
+    change.Begin(clear, 60);
+    Look at = change.Apply(storm);
+    Check(at.cover == clear.cover && at.rain == clear.rain && at.fogDensity == clear.fogDensity,
+        "a change starts from the shown look");
+    change.Advance(30);
+    at = change.Apply(storm);
+    Check(Near(change.progress, 0.5f, 1e-5f), "progress follows the duration");
+    Check(at.cover > clear.cover + 0.8f * (storm.cover - clear.cover) && at.cover < storm.cover,
+        "clouds mostly built half way");
+    Check(at.rain > 0 && at.rain < 0.2f * storm.rain, "rain only starting half way");
+    Check(at.fogDensity > clear.fogDensity && at.fogDensity < storm.fogDensity, "fog thickening half way");
+    change.Advance(30);
+    at = change.Apply(storm);
+    Check(change.progress == 1 && at.cover == storm.cover && at.rain == storm.rain && at.light == storm.light,
+        "a change ends on the target");
+    const Look easing = Blend(storm, clear, 0.5f);
+    Check(easing.rain < 0.1f * storm.rain && easing.cover > clear.cover + 0.8f * (storm.cover - clear.cover),
+        "rain stops before the clouds clear");
+    const Look snowing = Blend(clear, KindLook(Kind::Snowfall), 0.5f);
+    Check(snowing.rain > 0 && snowing.snow == 1, "first particles of snowfall are snow");
+    const Look sand = Blend(KindLook(Kind::Sandstorm), clear, 0.3f);
+    Check(sand.dust == 1, "last particles of a sandstorm are sand");
+    Transition tour;
+    tour.Begin(clear, TransitionSeconds(120, true));
+    Check(tour.progress == 1 && tour.Apply(storm).rain == storm.rain, "the tour switches at once");
+    Transition instant;
+    instant.Begin(clear, TransitionSeconds(0, false));
+    Check(instant.Apply(storm).cover == storm.cover, "instant setting switches at once");
+    Check(TransitionSeconds(60, false) == 60, "the setting sets the duration");
+}
+
 Biomes Only(Biome biome)
 {
     Biomes biomes;
@@ -384,6 +419,7 @@ int main()
     Forced();
     Tours();
     Blending();
+    Transitions();
     Atmosphere();
     Tables();
     Stock();

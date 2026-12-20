@@ -14,7 +14,8 @@ The mod drives the game's own cloud cover, precipitation, sky gradients and fog.
 | --- | --- |
 | Weather Cycle | Varied (default) or Vanilla. Varied picks clear, cloudy, overcast, rain, thunderstorm, fog, snowfall, blizzard or sandstorm by the biome's odds. |
 | Bad Weather | Rare, Normal (default) or Often. Scales the odds of everything but clear and cloudy. |
-| Weather Length | 5, 10 (default) or 20 minutes on average. Changes fade over 1-3 minutes. |
+| Weather Length | 5, 10 (default) or 20 minutes on average. |
+| Weather Transition | Instant, 10, 30, 60 (default) or 120 seconds per change, for the cycle and Set Weather. Clouds build before rain starts and rain stops before they clear. The Test Tour always switches at once. |
 | Biome Lighting | Enabled (default) or Vanilla. Snow: thick white haze. Desert: warm haze. Jungle: humid haze. Panau City: smog. |
 | Heat Shimmer | Off, Subtle (default) or Strong. Distant desert air ripples from 09:00 to 18:00 under a clear sky. |
 | Day Length | Real minutes from 06:00 to 18:00. Vanilla (about 42), 20, 30 (default), 45 or 60. |

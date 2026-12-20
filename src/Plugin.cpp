@@ -16,6 +16,7 @@
 #include "Tour.h"
 #include "Weather.h"
 #include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -93,7 +94,7 @@ bool dusty{};
 struct Options
 {
     bool weather{true}, lighting{true};
-    float badWeather{1}, weatherMinutes{10}, shimmer{1.5f};
+    float badWeather{1}, weatherMinutes{10}, transition{60}, shimmer{1.5f};
     int dayMinutes{30}, nightMinutes{15};
     ClockRates rates;
     bool customClock{true};
@@ -124,6 +125,7 @@ void ReadOptions()
     options.lighting = Setting(L"BiomeLighting", 1, 0, 1) != 0;
     options.badWeather = bad[Setting(L"BadWeather", 1, 0, 2)];
     options.weatherMinutes = static_cast<float>(Setting(L"WeatherLength", 10, 2, 60));
+    options.transition = static_cast<float>(Setting(L"WeatherTransition", 60, 0, INT_MAX));
     options.shimmer = shimmer[Setting(L"HeatShimmer", 1, 0, 2)];
     options.dayMinutes = Setting(L"DayLength", 30, 0, 120);
     options.nightMinutes = Setting(L"NightLength", 15, 0, 120);
@@ -131,26 +133,45 @@ void ReadOptions()
     options.customClock = options.dayMinutes > 0 || options.nightMinutes > 0;
     logFile.Enable(jc2::logging::Enabled(ini.c_str(), L"General"));
     char line[200];
-    std::snprintf(line, sizeof(line), "Settings: weather cycle %s, bad weather x%.1f, weather length %.0f min, day %d "
-        "min, night %d min, biome lighting %s, heat shimmer %.1f px.", options.weather ? "Varied" : "Vanilla",
-        options.badWeather, options.weatherMinutes, options.dayMinutes, options.nightMinutes,
+    std::snprintf(line, sizeof(line), "Settings: weather cycle %s, bad weather x%.1f, weather length %.0f min, "
+        "transition %.0f s, day %d min, night %d min, biome lighting %s, heat shimmer %.1f px.",
+        options.weather ? "Varied" : "Vanilla", options.badWeather, options.weatherMinutes, options.transition,
+        options.dayMinutes, options.nightMinutes,
         options.lighting ? "Enabled" : "Vanilla", options.shimmer);
     logFile.Write(line);
 }
+
+/// What the written look is heading for. A change to any of these begins a weather transition.
+/// drive is false while the stock cycle or a scripted hold owns the weather. exact holds the weather type in every
+/// biome, for Set Weather and the Test Tour.
+struct WeatherTarget
+{
+    Kind to{Kind::Clear};
+    bool drive{}, exact{}, lighting{};
+
+    bool operator!=(const WeatherTarget& other) const
+    {
+        return to != other.to || drive != other.drive || exact != other.exact || lighting != other.lighting;
+    }
+};
 
 struct State
 {
     LARGE_INTEGER frequency{}, previous{};
     float elapsed{};
-    // Weather cycle.
+    // Weather cycle. from is the weather before the current change.
     Kind from{Kind::Clear}, to{Kind::Clear};
-    float progress{1}, fade{90}, remaining{};
+    float remaining{};
     bool started{};
+    // What the written look is heading for, and the fade towards it. snap makes the next change instant.
+    WeatherTarget target{};
+    Transition transition;
+    bool snap{true};
     // Surroundings.
-    Biomes biomes, target;
+    Biomes biomes, biomeTarget;
     float nextSurvey{}, cityShare{};
     float position[3]{};
-    // Values written last frame, smoothed towards the current look.
+    // Values written last frame.
     Look applied;
     float writtenCover{-1};
     bool overriding{};
@@ -162,10 +183,8 @@ struct State
     float stockColors[ColorTables][kRows * 4]{}, writtenColors[ColorTables][kRows * 4]{};
     Fog stockFog[FogSets]{}, writtenFog[FogSets]{};
     bool tablesWritten{};
-    // Weather the Set Weather cheat or the Test Tour holds, -1 for the cycle, -2 to choose again. snap skips the fade
-    // of the written values for one frame.
+    // Weather the Set Weather cheat or the Test Tour holds, -1 for the cycle, -2 to choose again.
     int forced{-1};
-    bool snap{};
     // Graphics Options atmosphere: the export, the values sent last, and recent rain for the haze.
     GraphicsOptionsSetAtmosphereFn setAtmosphere{};
     bool atmosphereResolved{}, atmosphereSent{};
@@ -193,10 +212,12 @@ struct TourRun
     // Scene and output capture results, -1 while pending. hdr is true when the output capture also writes HDR.
     std::atomic<int> result{-1}, outputResult{-1};
     bool hdr{};
-    // Hour, weather cycle and surroundings when the tour started, restored when it ends.
+    // Hour, weather cycle, weather change and surroundings when the tour started, restored when it ends.
     float hour{};
     Kind from{}, to{};
-    float progress{}, remaining{}, cityShare{};
+    float remaining{}, cityShare{};
+    WeatherTarget target{};
+    Transition transition;
     Biomes biomes;
 } run;
 
@@ -253,7 +274,7 @@ void Survey()
     {
         target.share[0] = 0;
         target.share[forcedBiome] = 1;
-        state.target = target;
+        state.biomeTarget = target;
         state.cityShare = forcedBiome == static_cast<int>(Biome::City) ? 1.0f : 0.0f;
         return;
     }
@@ -274,20 +295,34 @@ void Survey()
     for (auto& share : target.share)
         share = share / 10.0f * (1.0f - city);
     target.share[static_cast<int>(Biome::City)] += city;
-    state.target = target;
+    state.biomeTarget = target;
 }
 
-void StartWeather(Kind next, float fade)
+void StartWeather(Kind next)
 {
-    char line[160];
-    std::snprintf(line, sizeof(line), "Weather %s to %s over %.0f s in %s.", KindName(state.to), KindName(next), fade,
-        BiomeName(state.biomes.Dominant()));
-    logFile.Write(line);
-    state.from = state.progress >= 1.0f ? state.to : state.from;
     state.to = next;
-    state.progress = 0;
-    state.fade = fade;
     state.remaining = options.weatherMinutes * 60.0f * (0.6f + 0.8f * Roll());
+}
+
+/// Starts fading the written look towards a new target. The Test Tour and its restore switch at once.
+void BeginTransition(const WeatherTarget& target)
+{
+    if (!(target != state.target))
+        return;
+    const WeatherTarget previous = state.target;
+    state.target = target;
+    const float seconds = TransitionSeconds(options.transition, run.active || state.snap);
+    state.snap = false;
+    state.transition.Begin(state.applied, seconds);
+    if (target.to != previous.to)
+        state.from = previous.to;
+    const char* cause = run.active ? "Test Tour" : target.drive != previous.drive ? (target.drive ? "weather cycle resumes" :
+        "game weather") : target.exact != previous.exact || (target.exact && target.to != previous.to) ?
+        "Set Weather" : target.lighting != previous.lighting ? "biome lighting" : "cycle";
+    char line[200];
+    std::snprintf(line, sizeof(line), "Weather %s to %s over %.0f s in %s, %s.", KindName(previous.to),
+        KindName(target.to), seconds, BiomeName(state.biomes.Dominant()), cause);
+    logFile.Write(line);
 }
 
 /// Advances the weather cycle by dt seconds.
@@ -297,8 +332,7 @@ void Cycle(float dt)
     {
         state.started = true;
         state.to = PickKind(state.biomes.Dominant(), options.badWeather, Hour(), Kind::Count, Roll());
-        state.from = state.to;
-        state.progress = 1;
+        state.snap = true;
         state.remaining = options.weatherMinutes * 60.0f * (0.3f + 0.7f * Roll());
         char line[96];
         std::snprintf(line, sizeof(line), "Weather starts as %s in %s.", KindName(state.to),
@@ -306,12 +340,9 @@ void Cycle(float dt)
         logFile.Write(line);
         return;
     }
-    if (state.progress < 1.0f)
-        state.progress = std::min(1.0f, state.progress + dt / state.fade);
     state.remaining -= dt;
     if (state.remaining <= 0)
-        StartWeather(PickKind(state.biomes.Dominant(), options.badWeather, Hour(), state.to, Roll()),
-            std::clamp(options.weatherMinutes * 12.0f, 45.0f, 180.0f));
+        StartWeather(PickKind(state.biomes.Dominant(), options.badWeather, Hour(), state.to, Roll()));
 }
 
 /// Takes the stock colour tables and fog blocks when the game has loaded or replaced them.
@@ -371,11 +402,6 @@ void WriteTables(BYTE* environment, BYTE* weatherObject, const Look& look)
     state.tablesWritten = true;
 }
 
-void Approach(float& value, float target, float step)
-{
-    value += (target - value) * step;
-}
-
 void Report(const Look& look, float hour)
 {
     char line[768];
@@ -387,7 +413,7 @@ void Report(const Look& look, float hour)
         static_cast<int>(hour), static_cast<int>(std::fmod(hour, 1.0f) * 60.0f),
         BandRate(options.customClock ? options.rates : ClockRates{}, hour), state.position[0], state.position[1],
         state.position[2], BiomeName(state.biomes.Dominant()), s[0], s[1], s[2], s[3], s[4], KindName(state.from),
-        KindName(state.to), state.progress * 100.0f, state.remaining, state.holding ? ", held by a script" : "",
+        KindName(state.to), state.transition.progress * 100.0f, state.remaining, state.holding ? ", held by a script" : "",
         look.cover, look.rain, look.snow, look.gloom, look.fogDensity, look.fogDistance, look.light, look.ground,
         look.box, look.wind, look.fall, state.writtenFog[Day].end, state.writtenFog[Day].density,
         state.writtenFog[Day].height, state.writtenFog[Day].range);
@@ -470,15 +496,17 @@ void EndTour(const char* reason)
     run.capturing = false;
     cheats::ShowTour(nullptr);
     cheats::RequestHour(run.hour);
+    // The weather change in progress when the tour started carries on. Anything else switches at once.
     state.from = run.from;
     state.to = run.to;
-    state.progress = run.progress;
     state.remaining = run.remaining;
-    state.biomes = state.target = run.biomes;
+    state.target = run.target;
+    state.transition = run.transition;
+    state.snap = true;
+    state.biomes = state.biomeTarget = run.biomes;
     state.cityShare = run.cityShare;
     state.nextSurvey = 0;
-    state.snap = true;
-    // A Set Weather choice snaps back on the next update; the cycle resumes where it was.
+    // A Set Weather choice comes back on the next update; the cycle resumes where it was.
     state.forced = cheats::Current().weather >= 0 ? -2 : -1;
     if (run.table)
         std::fclose(run.table);
@@ -488,7 +516,7 @@ void EndTour(const char* reason)
         run.step, run.steps.size(), run.saved, run.failed, run.folder.string().c_str());
     logFile.Write(line);
     std::snprintf(line, sizeof(line), "Test Tour restored %05.2f h, %s towards %s at %.0f%%, %s surroundings.", run.hour,
-        KindName(run.from), KindName(run.to), run.progress * 100.0f, BiomeName(run.biomes.Dominant()));
+        KindName(run.from), KindName(run.to), run.transition.progress * 100.0f, BiomeName(run.biomes.Dominant()));
     logFile.Write(line);
     const auto relative = (std::filesystem::path(L"JC2AssetComposition") / L"Captures" / run.folder.filename()).string();
     std::snprintf(line, sizeof(line), "Tour %s: %d Shots in %s", reason, run.saved, relative.c_str());
@@ -610,8 +638,9 @@ void StartTour(tour::Mode mode)
     run.hour = Hour();
     run.from = state.from;
     run.to = state.to;
-    run.progress = state.progress;
     run.remaining = state.remaining;
+    run.target = state.target;
+    run.transition = state.transition;
     run.biomes = state.biomes;
     run.cityShare = state.cityShare;
     std::fputs("step,file,output file,hdr file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,"
@@ -769,12 +798,11 @@ void Update(BYTE* environment)
         if (run.snapBiomes)
         {
             run.snapBiomes = false;
-            state.biomes = state.target;
-            state.snap = true;
+            state.biomes = state.biomeTarget;
         }
     }
     // Biomes blend over about 10 s, so flying across a border fades the lighting.
-    state.biomes = Approach(state.biomes, state.target, dt, 0.1f);
+    state.biomes = Approach(state.biomes, state.biomeTarget, dt, 0.1f);
 
     // A script or save load that sets the cover holds the cycle until it has been quiet for a while.
     auto& cover = Field<float>(weatherObject, WeatherCover);
@@ -789,8 +817,6 @@ void Update(BYTE* environment)
         std::snprintf(line, sizeof(line), hold ? "Cloud cover set to %.2f by the game. Holding the weather cycle." :
             "Weather cycle resumes from cloud cover %.2f.", cover);
         logFile.Write(line);
-        if (!hold)
-            state.applied.cover = cover;
     }
 
     // Set Weather and the Test Tour hold a weather in every biome until Cycle is chosen, over scripted holds too.
@@ -802,10 +828,8 @@ void Update(BYTE* environment)
         if (state.forced >= 0)
         {
             state.particleLogUntil = state.elapsed + 5.0f;
-            state.from = state.to = static_cast<Kind>(state.forced);
-            state.progress = 1;
+            state.to = static_cast<Kind>(state.forced);
             state.started = true;
-            state.snap = true;
         }
         else
             state.remaining = 0;
@@ -814,33 +838,15 @@ void Update(BYTE* environment)
     if (options.weather && !forced)
         Cycle(dt);
     const bool driveWeather = forced || (options.weather && !hold);
-    const Look look = Combine(state.biomes, state.from, state.to, state.progress, driveWeather, options.lighting,
-        forced);
-    // Written values follow the look with a 6 s time constant so holds, loads and setting changes fade.
-    const float step = state.snap ? 1.0f : 1.0f - std::exp(-dt / 6.0f);
+    BeginTransition({state.to, driveWeather, forced, options.lighting});
     state.snap = false;
-    auto& a = state.applied;
-    if (!state.overriding && !hold && !forced)
-        a.cover = cover;
-    Approach(a.cover, look.cover, step);
-    Approach(a.rain, look.rain, step);
-    Approach(a.snow, look.snow, step);
-    Approach(a.gloom, look.gloom, step);
-    Approach(a.fogDensity, look.fogDensity, step);
-    Approach(a.fogDistance, look.fogDistance, step);
-    Approach(a.light, look.light, step);
-    Approach(a.ground, look.ground, step);
-    Approach(a.box, look.box, step);
-    Approach(a.wind, look.wind, step);
-    Approach(a.fall, look.fall, step);
-    a.tint = weather::Lerp(a.tint, look.tint, step);
-    Approach(a.whiten, look.whiten, step);
-    a.veil = weather::Lerp(a.veil, look.veil, step);
-    Approach(a.snowSky, look.snowSky, step);
-    Approach(a.air.clouds, look.air.clouds, step);
-    Approach(a.air.haze, look.air.haze, step);
-    Approach(a.air.fogWeight, look.air.fogWeight, step);
-    a.air.fog = weather::Lerp(a.air.fog, look.air.fog, step);
+    state.transition.Advance(dt);
+    Look look = Combine(state.biomes, state.to, state.to, 1, driveWeather, options.lighting, forced);
+    // The game owns the cover while the weather is not driven, so a change back fades from the game's.
+    if (!driveWeather)
+        look.cover = cover;
+    state.applied = state.transition.Apply(look);
+    const Look& a = state.applied;
     // Rain washes the haze out, recovering over about 10 minutes.
     state.washed = std::max(std::clamp(a.rain * (1.0f - a.dust), 0.0f, 1.0f), state.washed * std::exp(-dt / 600.0f));
 

@@ -343,6 +343,85 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
     return out;
 }
 
+/// <summary>Returns a look part way through a weather change.</summary>
+/// <param name="progress">Change progress, 0 to 1.</param>
+/// <remarks>Clouds, fog and light change over the first 60% and precipitation over the last 60% when precipitation
+/// grows, and the other way round when it eases, so clouds build before rain and rain stops before they clear.
+/// Snow share and sand follow whichever side has precipitation, so the first and last particles are the right
+/// kind.</remarks>
+inline Look Blend(const Look& from, const Look& to, float progress)
+{
+    const auto phase = [](float t) {
+        const float x = std::clamp(t / 0.6f, 0.0f, 1.0f);
+        return x * x * (3 - 2 * x);
+    };
+    const float t = std::clamp(progress, 0.0f, 1.0f);
+    const bool growing = to.rain >= from.rain;
+    const float sky = growing ? phase(t) : phase(t - 0.4f);
+    const float fall = growing ? phase(t - 0.4f) : phase(t);
+    const auto mix = [](float a, float b, float s) { return a + (b - a) * s; };
+    const auto carried = [&](float a, float b) {
+        return from.rain < 1e-4f ? b : to.rain < 1e-4f ? a : mix(a, b, fall);
+    };
+    Look out;
+    out.cover = mix(from.cover, to.cover, sky);
+    out.rain = mix(from.rain, to.rain, fall);
+    out.snow = carried(from.snow, to.snow);
+    out.dust = carried(from.dust, to.dust);
+    out.gloom = mix(from.gloom, to.gloom, sky);
+    out.fogDensity = mix(from.fogDensity, to.fogDensity, sky);
+    out.fogDistance = mix(from.fogDistance, to.fogDistance, sky);
+    out.light = mix(from.light, to.light, sky);
+    out.ground = mix(from.ground, to.ground, sky);
+    out.box = mix(from.box, to.box, fall);
+    out.wind = mix(from.wind, to.wind, fall);
+    out.fall = mix(from.fall, to.fall, fall);
+    out.tint = Lerp(from.tint, to.tint, sky);
+    // The veil hue moves by the share of whitening each side brings, so a side without one keeps the other's hue.
+    out.veil = Lerp(from.veil, to.veil, from.whiten + to.whiten > 1e-5f ? to.whiten * sky /
+        (from.whiten * (1 - sky) + to.whiten * sky + 1e-6f) : sky);
+    out.whiten = mix(from.whiten, to.whiten, sky);
+    out.snowSky = mix(from.snowSky, to.snowSky, sky);
+    out.air = Mix(from.air, to.air, sky);
+    return out;
+}
+
+/// <summary>Fade of the written look from the look shown when a change began to the current target.</summary>
+/// <remarks>The target is passed each frame, so biome blending carries on during a change and a new change can begin
+/// part way through another.</remarks>
+struct Transition
+{
+    Look start{};
+    float seconds{}, progress{1};
+
+    /// <param name="duration">Real seconds. 0 switches at once.</param>
+    void Begin(const Look& shown, float duration)
+    {
+        start = shown;
+        seconds = std::max(0.0f, duration);
+        progress = seconds > 0 ? 0.0f : 1.0f;
+    }
+
+    void Advance(float dt)
+    {
+        if (progress < 1)
+            progress = std::min(1.0f, progress + dt / seconds);
+    }
+
+    Look Apply(const Look& target) const
+    {
+        return progress >= 1 ? target : Blend(start, target, progress);
+    }
+};
+
+/// <summary>Returns the length of a weather change in real seconds.</summary>
+/// <param name="setting">Weather Transition, in seconds.</param>
+/// <param name="instant">True for the Test Tour and its restore, which need the change done at once.</param>
+inline float TransitionSeconds(float setting, bool instant)
+{
+    return instant ? 0.0f : std::max(0.0f, setting);
+}
+
 /// <summary>Stock precipitation colour (0xA5402A): red, green and blue multipliers of the scene light.</summary>
 constexpr Color kStockDrops{0.654f, 0.572f, 0.921f};
 /// <summary>Precipitation colour of blowing sand.</summary>
