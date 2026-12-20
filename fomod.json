@@ -1,9 +1,9 @@
 {
   "requires": {
-    "JC2 Asset Composition": ">=0.17.1"
+    "JC2 Asset Composition": ">=0.19.0"
   },
   "category": "Visuals and Graphics",
-  "description": "Varied, biome aware weather with snowfall, fog, thunderstorms and sandstorms, biome and weather lighting, desert heat shimmer, and adjustable day and night length. Requires JC2 Asset Composition 0.17.1 or later.",
+  "description": "Varied, biome aware weather with snowfall, fog, thunderstorms and sandstorms, biome and weather lighting, desert heat shimmer, and adjustable day and night length. Requires JC2 Asset Composition 0.19.0 or later.",
   "build": {
     "kind": "cmake"
   },

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Weather.h"
+#include <cstdio>
+#include <string>
 #include <vector>
 
 // TODO: Move the Test Tour to the Asset Composition cheat menu with the other cheats.
@@ -20,6 +22,16 @@ enum class Mode { Off, Quick, Full };
 /// <summary>Seconds each step holds before its shot, and the longest wait for the shot to be saved.</summary>
 /// <remarks>The hold lets rain and snow particles fill the air after the switch.</remarks>
 constexpr float kSettleSeconds = 8.0f, kCaptureTimeout = 5.0f;
+
+/// <summary>Returns the file name of a step's shots without the extension, such as 003-Overcast-Temperate-1300.</summary>
+/// <param name="index">Zero-based step index.</param>
+inline std::wstring ShotStem(size_t index, const Step& step)
+{
+    wchar_t name[96];
+    std::swprintf(name, 96, L"%03zu-%hs-%hs-%02d00", index + 1, weather::KindName(step.kind),
+        weather::BiomeName(step.biome), step.hour);
+    return name;
+}
 
 /// <summary>Returns the biome a weather type belongs to.</summary>
 inline weather::Biome HomeBiome(weather::Kind kind)

@@ -4,7 +4,7 @@
   "name": "Panau Weather",
   "asi": "JC2PanauWeather.asi",
   "section": "General",
-  "frameworkVersion": "0.17.1",
+  "frameworkVersion": "0.19.0",
   "settings": [
     {"key":"WeatherCycle","label":"Weather Cycle","default":"1","description":"How the weather changes. Missions and cutscenes that set the weather keep it for 10 minutes.","group":"Weather","choices":[{"value":"1","label":"Varied","chip":"Recommended","description":"Clear, cloudy, overcast, rain, thunderstorm, fog, snowfall, blizzard and sandstorm, with odds set by the biome. Snow falls in the northern mountains, sandstorms blow in the desert."},{"value":"0","label":"Vanilla","chip":"Vanilla","description":"Stock drifting cloud cover. Rain only under the densest clouds."}],"apply":"resume"},
     {"key":"BadWeather","label":"Bad Weather","default":"1","description":"How often the cycle picks overcast, rain, storms, fog, snow and sandstorms over clear and cloudy skies.","group":"Weather","choices":[{"value":"0","label":"Rare","description":"Half the odds."},{"value":"1","label":"Normal","chip":"Recommended","description":"Clear or cloudy about half the time."},{"value":"2","label":"Often","description":"Twice the odds."}],"visibleWhen":{"key":"WeatherCycle","value":"1"},"apply":"resume"},

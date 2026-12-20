@@ -122,6 +122,8 @@ void Tours()
     Check(quick.front().hour == 13 && quick.back().hour == 0, "quick tour runs noon first");
     Check(tour::Steps(tour::Mode::Full).size() == 4u * kKinds + (kBiomes - 1u) * kKinds, "full tour adds each biome");
     Check(tour::Steps(tour::Mode::Off).empty(), "off has no steps");
+    Check(tour::ShotStem(2, {Kind::Overcast, Biome::Temperate, 8}) == L"003-Overcast-Temperate-0800",
+        "shots are named by step, weather, biome and hour");
     Check(tour::HomeBiome(Kind::Blizzard) == Biome::Snow && tour::HomeBiome(Kind::Sandstorm) == Biome::Desert,
         "tours shoot snow and sand in their biomes");
     Check(quick.size() * tour::kSettleSeconds < 360, "quick tour takes a few minutes");

@@ -195,7 +195,9 @@ struct TourRun
     int saved{}, failed{};
     std::filesystem::path folder;
     std::FILE* table{};
-    std::atomic<int> result{-1};
+    // Scene and output capture results, -1 while pending. hdr is true when the output capture also writes HDR.
+    std::atomic<int> result{-1}, outputResult{-1};
+    bool hdr{};
 } run;
 
 const tour::Step* TourStep()
@@ -433,9 +435,10 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
     state.atmosphereSent = state.setAtmosphere(reinterpret_cast<const GraphicsOptionsAtmosphereV1*>(&next)) != 0;
 }
 
-void __cdecl TourShotDone(bool saved, void*)
+/// Stores a capture result in the std::atomic<int> passed as context: 1 saved, 0 failed.
+void __cdecl TourShotDone(bool saved, void* context)
 {
-    run.result = saved ? 1 : 0;
+    *static_cast<std::atomic<int>*>(context) = saved ? 1 : 0;
 }
 
 /// Sets the clock, weather and biome of the current tour step. They snap on the next update.
@@ -588,8 +591,7 @@ void StartTour(tour::Mode mode)
         return;
     }
     WriteTourManifest(mode, local);
-    // TODO: Fill the hdr file column once Asset Composition can capture the final HDR output.
-    std::fputs("step,file,hdr file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,"
+    std::fputs("step,file,output file,hdr file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,"
         "fall,veil,fog end,fog density,fog height,fog range,go fog,go clouds,go haze,go fog height\n", run.table);
     run.active = true;
     run.step = 0;
@@ -604,11 +606,7 @@ void StartTour(tour::Mode mode)
 
 std::filesystem::path TourShotPath()
 {
-    const auto& step = run.steps[run.step];
-    wchar_t name[96];
-    std::swprintf(name, 96, L"%03zu-%hs-%hs-%02d00.png", run.step + 1, KindName(step.kind), BiomeName(step.biome),
-        step.hour);
-    return run.folder / name;
+    return run.folder / (tour::ShotStem(run.step, run.steps[run.step]) + L".png");
 }
 
 /// Takes the shot once the step has held long enough and the written values reached the look, then moves on.
@@ -623,9 +621,14 @@ void AdvanceTour(const Look& look, const Look& applied)
         if (state.elapsed - run.stepStart < tour::kSettleSeconds || !settled || run.snapBiomes)
             return;
         run.result = -1;
-        if (!jc2::CaptureScene(TourShotPath().c_str(), &TourShotDone))
+        run.outputResult = -1;
+        run.hdr = jc2::DisplayHdr() != jc2::HdrMode::Off;
+        const auto stem = run.folder / tour::ShotStem(run.step, run.steps[run.step]);
+        if (!jc2::CaptureScene(TourShotPath().c_str(), &TourShotDone, &run.result) ||
+            !jc2::CaptureOutput((stem.wstring() + L"-output.png").c_str(),
+                run.hdr ? (stem.wstring() + L"-hdr.png").c_str() : nullptr, &TourShotDone, &run.outputResult))
         {
-            logFile.Write("Asset Composition refused the tour screenshot. Asset Composition 0.17.1 or later is "
+            logFile.Write("Asset Composition refused a tour screenshot. Asset Composition 0.19.0 or later is "
                 "needed.");
             EndTour("Failed");
             return;
@@ -634,10 +637,10 @@ void AdvanceTour(const Look& look, const Look& applied)
         run.captureStart = state.elapsed;
         return;
     }
-    const int result = run.result;
-    if (result < 0 && state.elapsed - run.captureStart < tour::kCaptureTimeout)
+    const int result = run.result, outputResult = run.outputResult;
+    if ((result < 0 || outputResult < 0) && state.elapsed - run.captureStart < tour::kCaptureTimeout)
         return;
-    const bool saved = result == 1;
+    const bool saved = result == 1 && outputResult == 1;
     if (saved)
         ++run.saved;
     else
@@ -646,9 +649,12 @@ void AdvanceTour(const Look& look, const Look& applied)
     const Fog& fog = state.writtenFog[Day];
     const auto& go = state.atmosphere;
     const bool sent = state.atmosphereSent;
-    std::fprintf(run.table, "%zu,%s,,%s,%s,%02d:00,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,"
+    const auto stem = tour::ShotStem(run.step, step);
+    const std::string output = outputResult == 1 ? Utf8(stem + L"-output.png") : std::string();
+    const std::string hdr = outputResult == 1 && run.hdr ? Utf8(stem + L"-hdr.png") : std::string();
+    std::fprintf(run.table, "%zu,%s,%s,%s,%s,%s,%02d:00,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,"
         "%.2f %.2f %.2f x%.2f,%.0f,%.5f,%.0f,%.0f,%.2f,%.2f,%.2f,%.2f\n", run.step + 1,
-        TourShotPath().filename().string().c_str(), KindName(step.kind), BiomeName(step.biome), step.hour,
+        TourShotPath().filename().string().c_str(), output.c_str(), hdr.c_str(), KindName(step.kind), BiomeName(step.biome), step.hour,
         saved ? "yes" : "no", applied.cover, applied.rain, applied.snow, applied.gloom, applied.fogDensity,
         applied.fogDistance, applied.light, applied.ground, applied.box, applied.wind, applied.fall, applied.veil.r,
         applied.veil.g, applied.veil.b, applied.whiten, fog.end, fog.density, fog.height, fog.range,
@@ -656,8 +662,9 @@ void AdvanceTour(const Look& look, const Look& applied)
         sent ? go.fogHeight : 1.0f);
     std::fflush(run.table);
     char line[256];
-    std::snprintf(line, sizeof(line), saved ? "Tour shot %zu saved: %s." : "Tour shot %zu failed: %s.", run.step + 1,
-        TourShotPath().filename().string().c_str());
+    std::snprintf(line, sizeof(line), "Tour shot %zu %s: %s, scene %s, output %s%s.", run.step + 1,
+        saved ? "saved" : "failed", TourShotPath().filename().string().c_str(), result == 1 ? "saved" : "failed",
+        outputResult == 1 ? "saved" : "failed", run.hdr ? " with HDR" : "");
     logFile.Write(line);
     if (++run.step >= run.steps.size())
         EndTour("Complete");
@@ -1008,7 +1015,7 @@ bool Install()
         "Hooked the day cycle event." : "Could not hook the day cycle event. Scripted weather holds for 20 s only.");
     logFile.Write(shimmer::Install(game, [](const char* message) { logFile.Write(message); }) ?
         "Registered the heat shimmer pass." : "Could not register the heat shimmer pass. Check Asset Composition "
-        "0.17.1 or later.");
+        "0.19.0 or later.");
     return hooked;
 }
 }
