@@ -11,13 +11,15 @@ namespace weather {
 /// <param name="washed">Recent rain, 0 to 1. Lowers the haze.</param>
 /// <param name="windX">World x of the direction the wind blows towards.</param>
 /// <param name="windZ">World z of the direction the wind blows towards.</param>
+/// <param name="instant">True shows the values on the next frame instead of letting Graphics Options ease them in.</param>
 /// <remarks>The height fog density follows the game fog's density and distance multipliers together, up to five
 /// times thicker with full ground fog. Ground fog also lowers the fog height to 0.15 of stock. Sand is the snow share
 /// that dust turns into blowing sand.</remarks>
-inline GraphicsOptionsAtmosphereV3 AtmosphereFor(const Look& look, bool weather, float heat, float washed,
-                                                 float windX = 0.8f, float windZ = 0.6f)
+inline GraphicsOptionsAtmosphereV4 AtmosphereFor(const Look& look, bool weather, float heat, float washed,
+                                                 float windX = 0.8f, float windZ = 0.6f, bool instant = false)
 {
-    GraphicsOptionsAtmosphereV3 out{sizeof(out)};
+    GraphicsOptionsAtmosphereV4 out{sizeof(out)};
+    out.flags = instant ? GRAPHICS_OPTIONS_ATMOSPHERE_INSTANT : 0u;
     const float ground = std::clamp(look.ground, 0.0f, 1.0f);
     out.fogDensity = std::clamp(std::sqrt(look.fogDensity / std::max(0.05f, look.fogDistance)) * (1.0f + 4.0f * ground),
         0.0f, 50.0f);

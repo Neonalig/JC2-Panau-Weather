@@ -188,7 +188,10 @@ struct State
     // Graphics Options atmosphere: the export, the values sent last, and recent rain for the haze.
     GraphicsOptionsSetAtmosphereFn setAtmosphere{};
     bool atmosphereResolved{}, atmosphereSent{};
-    GraphicsOptionsAtmosphereV3 atmosphere{};
+    GraphicsOptionsAtmosphereV4 atmosphere{};
+    // True when the next atmosphere sent should show at once: a Test Tour step or restore, the first weather after a
+    // load, or Weather Transition Instant.
+    bool instantAtmosphere{};
     // Direction the wind blows towards, in radians from world x, drifting slowly.
     float windAngle{};
     float washed{};
@@ -316,6 +319,7 @@ void BeginTransition(const WeatherTarget& target)
     const float seconds = TransitionSeconds(options.transition, run.active || state.snap);
     state.snap = false;
     state.transition.Begin(state.applied, seconds);
+    state.instantAtmosphere = state.instantAtmosphere || seconds <= 0;
     if (target.to != previous.to)
         state.from = previous.to;
     const char* cause = run.active ? "Test Tour" : target.drive != previous.drive ? (target.drive ? "weather cycle resumes" :
@@ -452,6 +456,8 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
 {
     if (!state.setAtmosphere)
         return;
+    const bool instant = state.instantAtmosphere;
+    state.instantAtmosphere = false;
     if (!weatherDriven && !options.lighting)
     {
         if (state.atmosphereSent)
@@ -461,16 +467,23 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
     }
     // The wind swings up to about 30 degrees either way over an hour and a half.
     const float angle = state.windAngle + 0.5f * std::sin(state.elapsed / 900.0f);
-    const auto next = AtmosphereFor(look, weatherDriven, heat, state.washed, std::cos(angle), std::sin(angle));
+    const auto next = AtmosphereFor(look, weatherDriven, heat, state.washed, std::cos(angle), std::sin(angle),
+        instant);
     if (state.atmosphereSent && std::memcmp(&next, &state.atmosphere, sizeof(next)) == 0)
         return;
     state.atmosphere = next;
     state.atmosphereSent = state.setAtmosphere(reinterpret_cast<const GraphicsOptionsAtmosphereV1*>(&next)) != 0;
-    static bool refused{};
+    static bool refused{}, reportedInstant{};
     if (!state.atmosphereSent && !refused)
     {
         refused = true;
-        logFile.Write("Graphics Options refused the atmosphere. Graphics Options 0.12.0 or later is needed.");
+        logFile.Write("Graphics Options refused the atmosphere. Graphics Options 0.12.3 or later is needed.");
+    }
+    if (state.atmosphereSent && instant && !reportedInstant)
+    {
+        reportedInstant = true;
+        logFile.Write("Sent the Graphics Options atmosphere to show at once, for a Test Tour step, a load or "
+            "Weather Transition Instant.");
     }
 }
 
@@ -516,6 +529,7 @@ void EndTour(const char* reason)
     state.target = run.target;
     state.transition = run.transition;
     state.snap = true;
+    state.instantAtmosphere = true;
     state.biomes = state.biomeTarget = run.biomes;
     state.cityShare = run.cityShare;
     state.nextSurvey = 0;
@@ -812,6 +826,7 @@ void Update(BYTE* environment)
         {
             run.snapBiomes = false;
             state.biomes = state.biomeTarget;
+            state.instantAtmosphere = true;
         }
     }
     // Biomes blend over about 10 s, so flying across a border fades the lighting.

@@ -190,7 +190,7 @@ void Transitions()
     Check(TransitionSeconds(60, false) == 60, "the setting sets the duration");
 }
 
-GraphicsOptionsAtmosphereV3 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0);
+GraphicsOptionsAtmosphereV4 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0);
 
 void Precipitation()
 {
@@ -210,7 +210,12 @@ void Precipitation()
         Combine(Only(Biome::Temperate), Kind::Thunderstorm, Kind::Thunderstorm, 1, true, true), 0.5f), true, 0, 0);
     Check(half.windSpeed > 4 && half.windSpeed < 16 && half.precipitation > 0 && half.precipitation < 0.2f,
         "wind and precipitation blend in a change");
-    Check(storm.size == sizeof(GraphicsOptionsAtmosphereV3), "atmosphere is V3");
+    Check(storm.size == sizeof(GraphicsOptionsAtmosphereV4), "atmosphere is V4");
+    Check(storm.flags == 0, "weather changes ease in Graphics Options");
+    Check(AtmosphereFor(KindLook(Kind::Rain), true, 0, 0, 1, 0, TransitionSeconds(60, true) <= 0).flags ==
+        GRAPHICS_OPTIONS_ATMOSPHERE_INSTANT, "tour steps show at once in Graphics Options");
+    Check(AtmosphereFor(KindLook(Kind::Rain), true, 0, 0, 1, 0, TransitionSeconds(0, false) <= 0).flags ==
+        GRAPHICS_OPTIONS_ATMOSPHERE_INSTANT, "instant setting shows at once in Graphics Options");
 }
 
 Biomes Only(Biome biome)
@@ -221,7 +226,7 @@ Biomes Only(Biome biome)
     return biomes;
 }
 
-GraphicsOptionsAtmosphereV3 AirOf(Biome biome, Kind kind, float heat, float washed)
+GraphicsOptionsAtmosphereV4 AirOf(Biome biome, Kind kind, float heat, float washed)
 {
     return AtmosphereFor(Combine(Only(biome), kind, kind, 1, true, true), true, heat, washed);
 }
