@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(JC2PanauWeather VERSION 0.2.3 LANGUAGES CXX)
+project(JC2PanauWeather VERSION 0.2.4 LANGUAGES CXX)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "Build with MSVC for Win32.")
 endif()

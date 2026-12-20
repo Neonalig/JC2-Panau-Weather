@@ -105,8 +105,9 @@ inline Air Mix(const Air& a, const Air& b, float t)
 /// holds the precipitation particles, 3 in stock, so a smaller box packs them closer. wind is the sideways drift of
 /// the particles in metres per second and fall multiplies their stock fall speed. tint multiplies fog and cloud
 /// colours. whiten moves them towards the veil colour at their own brightness, 0 to 1. snowSky moves clear-sky
-/// colours and fog towards the game's snow set, 0 to 1. veil is the hue whiten moves towards, white by default. air is
-/// the Graphics Options atmosphere.
+/// colours and fog towards the game's snow set, 0 to 1. veil is the hue whiten moves towards, white by default. dust
+/// turns the snow particles into blowing sand, 0 to 1: sand colour and no lightning. air is the Graphics Options
+/// atmosphere.
 /// </remarks>
 struct Look
 {
@@ -115,6 +116,7 @@ struct Look
     Color tint{};
     float whiten{}, snowSky{};
     Color veil{};
+    float dust{};
     Air air{};
 };
 
@@ -134,7 +136,8 @@ inline Look KindLook(Kind kind)
     case Kind::Snowfall: return {1.4f, 1.0f, 1, 0.2f, 2.5f, 0.4f, 0.85f, 0.35f, 2.0f, 2.0f, 1.6f, {}, 0.5f};
     case Kind::Blizzard: return {1.7f, 1.0f, 1, 0.3f, 3.5f, 0.12f, 0.75f, 0.8f, 2.0f, 9.0f, 3.5f, {}, 0.7f};
     case Kind::Sandstorm:
-        return {0.7f, 0, 0, 0.1f, 4.5f, 0.08f, 0.75f, 1.0f, 3, 3, 1, {1.0f, 0.85f, 0.7f}, 0.85f, 0, {1.0f, 0.6f, 0.3f}};
+        return {0.7f, 0.85f, 1, 0.1f, 4.5f, 0.08f, 0.75f, 1.0f, 1.5f, 12.0f, 0.2f, {1.0f, 0.85f, 0.7f}, 0.85f, 0,
+                {1.0f, 0.6f, 0.3f}, 1.0f};
     default: return {0.6f, 0, 0, 0, 1, 1, 1};
     }
 }
@@ -298,6 +301,7 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         a.veil = Lerp(a.veil, b.veil, a.whiten + b.whiten > 1e-5f ? b.whiten * smooth /
             (a.whiten * (1 - smooth) + b.whiten * smooth + 1e-6f) : smooth);
         a.whiten += (b.whiten - a.whiten) * smooth;
+        a.dust += (b.dust - a.dust) * smooth;
         const Look place = biomeLighting ? BiomeLook(biome) : Look{};
         out.cover += w * a.cover;
         out.rain += w * a.rain;
@@ -316,6 +320,7 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         const float whiten = weatherVeil ? a.whiten : place.whiten;
         const Color hue = weatherVeil ? a.veil : place.veil;
         out.whiten += w * whiten;
+        out.dust += w * a.dust;
         veil = {veil.r + w * whiten * hue.r, veil.g + w * whiten * hue.g, veil.b + w * whiten * hue.b};
         out.snowSky += w * place.snowSky;
         // Weather fog colour lies over the biome's.
@@ -336,6 +341,23 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
     out.snow = out.rain > 1e-4f ? std::clamp(snowRain / out.rain, 0.0f, 1.0f) : 0.0f;
     out.veil = out.whiten > 1e-5f ? Color{veil.r / out.whiten, veil.g / out.whiten, veil.b / out.whiten} : Color{};
     return out;
+}
+
+/// <summary>Stock precipitation colour (0xA5402A): red, green and blue multipliers of the scene light.</summary>
+constexpr Color kStockDrops{0.654f, 0.572f, 0.921f};
+/// <summary>Precipitation colour of blowing sand.</summary>
+constexpr Color kDustDrops{0.95f, 0.66f, 0.36f};
+
+/// <summary>Returns the colour the game draws rain and snow particles with for a look.</summary>
+inline Color DropColor(const Look& look)
+{
+    return Lerp(kStockDrops, kDustDrops, std::clamp(look.dust, 0.0f, 1.0f));
+}
+
+/// <summary>Returns the precipitation storm value, which lets the game draw lightning.</summary>
+inline float StormFor(const Look& look)
+{
+    return std::max(0.0f, look.rain * 1.5f - 1.0f) * (1.0f - std::clamp(look.dust, 0.0f, 1.0f));
 }
 
 /// <summary>Game hours per real second in each band of the stock clock, at time scale 1.</summary>

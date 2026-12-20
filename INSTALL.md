@@ -2,13 +2,13 @@
 
 Install Asset Composition 0.17.1 or later and deploy the ZIP through Vortex. Open **Mods** in the main or pause menu and choose Panau Weather. Settings apply when you resume play. Settings are saved per profile.
 
-Keep Asset Composition's Tamper Checks disabled (the default). Panau Weather patches the clock tick call at 0x781E69, the environment update call at 0xA75314, the day cycle event handler and the four rain and snow speed operands at 0xA7C488, 0xA7C49E, 0xA7C4A6 and 0xA7C4C3. A call site another mod hooked first is chained, and the log names it.
+Keep Asset Composition's Tamper Checks disabled (the default). Panau Weather patches the clock tick call at 0x781E69, the environment update call at 0xA75314, the day cycle event handler and the four rain and snow speed operands at 0xA7C488, 0xA7C49E, 0xA7C4A6 and 0xA7C4C3, and the three precipitation colour operands at 0xA5402E, 0xA54039 and 0xA54049. A call site another mod hooked first is chained, and the log names it.
 
 ## Test
 
 Enable Diagnostic Logging. `JC2PanauWeather.log` in the game folder records:
 
-- the version, the settings, "Hooked the clock tick and the environment update.", "Pointed the rain and snow particle speeds at the weather.", "Hooked the day cycle event." and "Registered the heat shimmer pass."
+- the version, the settings, "Hooked the clock tick and the environment update.", "Pointed the rain and snow particle speeds and colour at the weather.", "Hooked the day cycle event." and "Registered the heat shimmer pass."
 - on the first frame, "Found Graphics Options..." or "Graphics Options 0.10.3 or later is not loaded..."
 - "Took the stock sky colours and fog." with the stock day, rain and snow fog values, and "Stock colour table N at noon..." for each colour table, after the world loads
 - "Weather starts as ..." and "Weather X to Y over N s in Biome." at each change
@@ -27,7 +27,7 @@ Check in game:
 4. **Overcast.** Set Weather to Cloudy, then Overcast. Cloudy keeps a blue sky. Overcast turns the sky and distance grey and the light flat.
 5. **Rain and thunder.** In the jungle or grassland, wait for Rain or Thunderstorm. Rain falls everywhere, dense and slanted. Thunderstorm rain is heavier, faster and more slanted than Rain, with lightning. The terrain stays its own colour, with no strong blue cast.
 6. **Snow.** Fly to the snowy mountains in the north. The log's dominant biome reads Snow. Away from trees and roofs, during Rain, Thunderstorm, Snowfall or Blizzard, a steady, even fall of white snowflakes, with no waves of flakes followed by empty air, drift down with no rain sound. Blizzard snow is dense, fast and blown sideways, in a white fog. In any weather the distance is whiter and the fog thicker than in the south.
-7. **Desert.** Fly to the desert. The log reads Desert. The haze is warm. Between 10:00 and 17:00 under a clear sky, distant terrain and the horizon ripple. Heat Shimmer Strong makes it obvious, Off removes it. A Sandstorm turns the sky and air orange-brown and close, down to the ground, in any biome with Set Weather.
+7. **Desert.** Fly to the desert. The log reads Desert. The haze is warm. Between 10:00 and 17:00 under a clear sky, distant terrain and the horizon ripple. Heat Shimmer Strong makes it obvious, Off removes it. A Sandstorm turns the sky and air orange-brown and close, down to the ground, in any biome with Set Weather. Tan sand streams sideways past the camera with no rain sound or lightning, and stops under a roof. The log shows "Sand particles on" once.
 8. **Fog.** Load a save at dawn or wait for Fog. Ground fog hides terrain and buildings past a few hundred metres, thickest near the ground, and the sky turns pale grey down to the horizon. The fog is grey-white at 08:00, 13:00 and 19:00, never blue, green or pink. Fly up a few hundred metres: the fog thins below.
 9. **Biome blend.** Fly from the jungle into the snow. The lighting fades over about 10 s, with no sudden jump at the border.
 10. **Missions.** Start a mission or cutscene with set weather. The log shows the hold, and the cycle does not fight the scripted sky.

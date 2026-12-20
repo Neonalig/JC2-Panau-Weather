@@ -60,6 +60,9 @@ constexpr float StockBox = 3.0f;
 // m/s, snow drifts at 4 x 0.15 and falls at 1 m/s. These are the addresses of those mulss operands.
 constexpr DWORD RainSideOperand = 0xA7C488, SnowFallOperand = 0xA7C49E, RainFallOperand = 0xA7C4A6;
 constexpr DWORD SnowSideOperand = 0xA7C4C3;
+// The weather update (0xA54011) colours rain and snow by the scene light times three constants and stores the result
+// in the precipitation render block. These are the addresses of the red, green and blue mulss operands.
+constexpr DWORD DropRedOperand = 0xA54039, DropGreenOperand = 0xA5402E, DropBlueOperand = 0xA54049;
 // Climate map: band (b >> 3) & 7 is 0 temperate, 1 snow, 2 desert, 3 jungle.
 constexpr DWORD ClimateMapVa = 0x1381AF8, ClimateAtVa = 0xA5EB50;
 // Camera manager: active camera at +0x10, world matrix at +0x24.
@@ -84,7 +87,9 @@ int tourRequest{-1};
 struct DropSpeeds
 {
     float rainSide{3}, rainFall{-15}, snowSide{0.15f}, snowFall{-1};
+    weather::Color color{weather::kStockDrops};
 } drops;
+bool dusty{};
 
 struct Options
 {
@@ -803,7 +808,7 @@ void Update(BYTE* environment)
     Approach(a.air.fogWeight, look.air.fogWeight, step);
     a.air.fog = weather::Lerp(a.air.fog, look.air.fog, step);
     // Rain washes the haze out, recovering over about 10 minutes.
-    state.washed = std::max(std::clamp(a.rain, 0.0f, 1.0f), state.washed * std::exp(-dt / 600.0f));
+    state.washed = std::max(std::clamp(a.rain * (1.0f - a.dust), 0.0f, 1.0f), state.washed * std::exp(-dt / 600.0f));
 
     if (driveWeather)
     {
@@ -811,10 +816,18 @@ void Update(BYTE* environment)
         state.writtenCover = a.cover;
         Field<BYTE>(precipitation, PrecipitationOverride) = 1;
         Field<float>(precipitation, PrecipitationIntensity) = a.rain;
-        Field<float>(precipitation, PrecipitationStorm) = std::max(0.0f, a.rain * 1.5f - 1.0f);
+        Field<float>(precipitation, PrecipitationStorm) = weather::StormFor(a);
         Field<float>(precipitation, PrecipitationSnow) = a.snow;
         Field<float>(precipitation, PrecipitationBox) = std::clamp(a.box, 1.0f, StockBox);
-        drops = {a.wind, -15.0f * a.fall, a.wind / 4.0f, -a.fall};
+        drops = {a.wind, -15.0f * a.fall, a.wind / 4.0f, -a.fall, weather::DropColor(a)};
+        if ((a.dust > 0.5f) != dusty)
+        {
+            dusty = a.dust > 0.5f;
+            char line[160];
+            std::snprintf(line, sizeof(line), dusty ? "Sand particles on: colour %.2f %.2f %.2f, wind %.1f m/s, fall "
+                "%.1f m/s." : "Sand particles off.", drops.color.r, drops.color.g, drops.color.b, a.wind, a.fall);
+            logFile.Write(line);
+        }
         state.overriding = true;
         SpreadNewParticles(precipitation);
     }
@@ -823,6 +836,7 @@ void Update(BYTE* environment)
         Field<BYTE>(precipitation, PrecipitationOverride) = 0;
         Field<float>(precipitation, PrecipitationBox) = StockBox;
         drops = {};
+        dusty = false;
         state.overriding = false;
     }
 
@@ -950,7 +964,7 @@ void ChainSites()
     }
 }
 
-/// Points the precipitation step's speed operands at drops.
+/// Points the precipitation step's speed operands and the precipitation colour operands at drops.
 bool PointDropSpeeds()
 {
     const struct
@@ -958,7 +972,9 @@ bool PointDropSpeeds()
         DWORD va;
         const float* value;
     } operands[]{{RainSideOperand, &drops.rainSide}, {RainFallOperand, &drops.rainFall},
-                 {SnowSideOperand, &drops.snowSide}, {SnowFallOperand, &drops.snowFall}};
+                 {SnowSideOperand, &drops.snowSide}, {SnowFallOperand, &drops.snowFall},
+                 {DropRedOperand, &drops.color.r}, {DropGreenOperand, &drops.color.g},
+                 {DropBlueOperand, &drops.color.b}};
     for (const auto& operand : operands)
     {
         auto* target = At<BYTE*>(operand.va);
@@ -970,6 +986,7 @@ bool PointDropSpeeds()
         VirtualProtect(target, sizeof(DWORD), protection, &protection);
     }
     FlushInstructionCache(GetCurrentProcess(), At<BYTE*>(RainSideOperand), SnowSideOperand + 4 - RainSideOperand);
+    FlushInstructionCache(GetCurrentProcess(), At<BYTE*>(DropGreenOperand), DropBlueOperand + 4 - DropGreenOperand);
     return true;
 }
 
@@ -981,8 +998,8 @@ bool Install()
     const bool hooked = jc2::WriteGameplayPatches(game, patches, true, timing);
     logFile.Write(hooked ? "Hooked the clock tick and the environment update." :
         "Could not write the clock and environment call sites. Weather stays stock.");
-    logFile.Write(PointDropSpeeds() ? "Pointed the rain and snow particle speeds at the weather." :
-        "Could not write the rain and snow particle speeds. They stay stock.");
+    logFile.Write(PointDropSpeeds() ? "Pointed the rain and snow particle speeds and colour at the weather." :
+        "Could not write the rain and snow particle speeds and colour. They stay stock.");
     auto** slot = At<void**>(DayCycleSlotVa);
     nextDayCycle = *slot;
     if (nextDayCycle != At<void*>(DayCycleVa))

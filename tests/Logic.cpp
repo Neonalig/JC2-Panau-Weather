@@ -323,6 +323,24 @@ void SpreadParticles()
     Check(kept, "spreading leaves older particles and their type alone");
 }
 
+void Dust()
+{
+    const Look sand = Combine(Only(Biome::Desert), Kind::Sandstorm, Kind::Sandstorm, 1, true, true, true);
+    Check(sand.dust > 0.99f && sand.snow > 0.99f && sand.rain > 0.5f, "sandstorms blow sand particles");
+    Check(sand.wind > 8 && sand.fall < 0.5f && sand.box < 2, "sand blows sideways, dense near the camera");
+    Check(StormFor(sand) == 0 && StormFor(KindLook(Kind::Thunderstorm)) > 0, "sand brings no lightning");
+    const Color dust = DropColor(sand);
+    Check(dust.r > dust.g && dust.g > dust.b, "sand particles are tan");
+    for (const Kind kind : {Kind::Rain, Kind::Snowfall, Kind::Blizzard, Kind::Clear})
+    {
+        const Color color = DropColor(KindLook(kind));
+        Check(color.r == kStockDrops.r && color.g == kStockDrops.g && color.b == kStockDrops.b,
+            "rain and snow keep the stock colour");
+    }
+    const Look fading = Combine(Only(Biome::Desert), Kind::Sandstorm, Kind::Clear, 0.5f, true, true, true);
+    Check(fading.dust > 0.2f && fading.dust < 0.8f, "sand fades with the weather");
+}
+
 void Veils()
 {
     float stock[kRows * 4], out[kRows * 4];
@@ -357,6 +375,7 @@ int main()
     Tables();
     Stock();
     Veils();
+    Dust();
     SpreadParticles();
     if (!failures)
         std::printf("All checks passed.\n");
