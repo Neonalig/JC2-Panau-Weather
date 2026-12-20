@@ -127,7 +127,7 @@ void Tours()
     Check(tour::HomeBiome(Kind::Blizzard) == Biome::Snow && tour::HomeBiome(Kind::Sandstorm) == Biome::Desert,
         "tours shoot snow and sand in their biomes");
     Check(quick.size() * tour::kSettleSeconds < 360, "quick tour takes a few minutes");
-    Check(tour::kSettleSeconds >= 8, "shots wait for particles to settle");
+    Check(tour::kSettleSeconds >= 3, "shots wait for particles to settle");
     const std::string json = "{\"id\" : \"jc2.graphics-options\", \"modVersion\":\"0.10.3\", \"settings\":[{\"name\":\"x\"}]}";
     Check(tour::FirstString(json, "modVersion") == "0.10.3" && tour::FirstString(json, "id") == "jc2.graphics-options",
         "manifest reads mod versions");

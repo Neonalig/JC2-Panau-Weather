@@ -155,6 +155,8 @@ void ShowTour(const char* step)
     ReleaseSRWLockExclusive(&tourLock);
     if (touring.exchange(step != nullptr) == (step != nullptr) || !tourPage)
         return;
+    // A compact page keeps the world in view while the tour runs.
+    jc2::SetCheatPageCompact(tourPage, step != nullptr);
     if (step)
         jc2::LockCheatPage(tourPage);
     else
