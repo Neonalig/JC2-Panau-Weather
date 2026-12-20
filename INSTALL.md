@@ -16,6 +16,7 @@ Enable Diagnostic Logging. `JC2PanauWeather.log` in the game folder records:
 - every 10 s: clock time and rate, camera position, dominant biome and the share of each, weather and transition progress, seconds to the next change, the cover, rain, snow, gloom, fog, light, ground fog, drop box, wind and fall values written, the day fog block written, and the Graphics Options atmosphere sent
 - "Cheat: ..." for each cheat applied
 - "Heat shimmer reads the WxH linear depth copy." and "Drew the first heat shimmer frame..." the first time the shimmer draws, or one line naming why it waits
+- "Precipitation: N particles (S snow) of T, ... spread in 0.5 s, open sky." twice a second for 5 s after Set Weather or a tour step
 - "Test Tour ... started", "Tour N/M: ...", "Tour shot N saved: ..." and "Test Tour Complete after ..." during a tour
 
 Check in game:
@@ -25,7 +26,7 @@ Check in game:
 3. **Weather changes.** Set Weather Length to 5 minutes and Bad Weather to Often. Within 10 minutes the log shows at least one change, and the sky, fog and rain follow it over 1-2 minutes.
 4. **Overcast.** Set Weather to Cloudy, then Overcast. Cloudy keeps a blue sky. Overcast turns the sky and distance grey and the light flat.
 5. **Rain and thunder.** In the jungle or grassland, wait for Rain or Thunderstorm. Rain falls everywhere, dense and slanted. Thunderstorm rain is heavier, faster and more slanted than Rain, with lightning. The terrain stays its own colour, with no strong blue cast.
-6. **Snow.** Fly to the snowy mountains in the north. The log's dominant biome reads Snow. Away from trees and roofs, during Rain, Thunderstorm, Snowfall or Blizzard, a steady fall of white snowflakes drift down with no rain sound. Blizzard snow is dense, fast and blown sideways, in a white fog. In any weather the distance is whiter and the fog thicker than in the south.
+6. **Snow.** Fly to the snowy mountains in the north. The log's dominant biome reads Snow. Away from trees and roofs, during Rain, Thunderstorm, Snowfall or Blizzard, a steady, even fall of white snowflakes, with no waves of flakes followed by empty air, drift down with no rain sound. Blizzard snow is dense, fast and blown sideways, in a white fog. In any weather the distance is whiter and the fog thicker than in the south.
 7. **Desert.** Fly to the desert. The log reads Desert. The haze is warm. Between 10:00 and 17:00 under a clear sky, distant terrain and the horizon ripple. Heat Shimmer Strong makes it obvious, Off removes it. A Sandstorm turns the sky and air orange-brown and close, down to the ground, in any biome with Set Weather.
 8. **Fog.** Load a save at dawn or wait for Fog. Ground fog hides terrain and buildings past a few hundred metres, thickest near the ground, and the sky turns pale grey down to the horizon. The fog is grey-white at 08:00, 13:00 and 19:00, never blue, green or pink. Fly up a few hundred metres: the fog thins below.
 9. **Biome blend.** Fly from the jungle into the snow. The lighting fades over about 10 s, with no sudden jump at the border.

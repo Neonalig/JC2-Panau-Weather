@@ -1,6 +1,7 @@
 #include "../src/Atmosphere.h"
 #include "../src/Lighting.h"
 #include "../src/Manifest.h"
+#include "../src/Particles.h"
 #include "../src/Tour.h"
 #include <cstdio>
 #include <cstring>
@@ -195,6 +196,8 @@ void Atmosphere()
     Check(city.fogColor[0] >= city.fogColor[1] && city.fogColor[1] > city.fogColor[2], "city smog is yellow grey");
     Check(AirOf(Biome::Temperate, Kind::Clear, 0, 1).haze < clear.haze, "rain washes the haze out");
     const auto sand = AirOf(Biome::Desert, Kind::Sandstorm);
+    Check(sand.cloudCoverage < 0.1f && sand.fogColorWeight >= 0.95f, "sandstorms are dust, not clouds");
+    Check(AirOf(Biome::Temperate, Kind::Fog).fogColorWeight >= 0.95f, "fog sets the height fog colour");
     Check(sand.fogColor[0] > sand.fogColor[2] + 0.3f && sand.haze > 3, "sandstorms are orange and thick");
 
     Biomes half;
@@ -295,6 +298,31 @@ void SkyRow(float* table)
     }
 }
 
+void SpreadParticles()
+{
+    Particle store[100]{};
+    for (auto& p : store)
+        p = {7, 7, 7, 1, 1, 2, 3};
+    std::mt19937 random{1};
+    const float centre[3]{100, 250, -50};
+    Spread(store, 10, 90, centre, 2, random);
+    bool inside = true, kept = true, spread = false;
+    for (int i = 0; i < 100; ++i)
+    {
+        const auto& p = store[i];
+        if (i < 10 || i >= 90)
+            kept = kept && p.x == 7 && p.y == 7 && p.z == 7;
+        else
+        {
+            inside = inside && std::fabs(p.x - 100) <= 2 && std::fabs(p.y - 250) <= 2 && std::fabs(p.z + 50) <= 2;
+            spread = spread || std::fabs(p.y - 250) < 0.5f;
+        }
+        kept = kept && p.spin == 1 && p.type == 1 && p.snowSprite == 2 && p.rainSprite == 3;
+    }
+    Check(inside && spread, "new particles fill the box, not a shell");
+    Check(kept, "spreading leaves older particles and their type alone");
+}
+
 void Veils()
 {
     float stock[kRows * 4], out[kRows * 4];
@@ -329,6 +357,7 @@ int main()
     Tables();
     Stock();
     Veils();
+    SpreadParticles();
     if (!failures)
         std::printf("All checks passed.\n");
     return failures ? 1 : 0;

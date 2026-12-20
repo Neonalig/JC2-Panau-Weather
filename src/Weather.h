@@ -62,10 +62,10 @@ inline Air KindAir(Kind kind)
     case Kind::Overcast: return {0.8f, 1.2f, {0.52f, 0.55f, 0.58f}, 0.45f};
     case Kind::Rain: return {0.9f, 0.9f, {0.45f, 0.48f, 0.52f}, 0.6f};
     case Kind::Thunderstorm: return {1.0f, 0.9f, {0.35f, 0.37f, 0.42f}, 0.7f};
-    case Kind::Fog: return {0.55f, 2.5f, {0.78f, 0.8f, 0.82f}, 0.7f};
+    case Kind::Fog: return {0.55f, 2.5f, {0.8f, 0.81f, 0.82f}, 1.0f};
     case Kind::Snowfall: return {0.85f, 1.3f, {0.82f, 0.85f, 0.9f}, 0.6f};
     case Kind::Blizzard: return {1.0f, 2.0f, {0.88f, 0.9f, 0.94f}, 0.8f};
-    case Kind::Sandstorm: return {0.3f, 3.0f, {0.72f, 0.46f, 0.24f}, 0.9f};
+    case Kind::Sandstorm: return {0.05f, 4.0f, {0.72f, 0.46f, 0.24f}, 1.0f};
     default: return {0.2f, 1.0f};
     }
 }

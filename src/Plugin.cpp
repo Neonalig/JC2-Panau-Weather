@@ -11,6 +11,7 @@
 #include "Lighting.h"
 #include "JC2Window.h"
 #include "Manifest.h"
+#include "Particles.h"
 #include "Shimmer.h"
 #include "Tour.h"
 #include "Weather.h"
@@ -49,6 +50,11 @@ constexpr int ColorTables = 4;
 constexpr DWORD WeatherFog = 0xE4, WeatherPrecipitation = 0x204, WeatherCover = 0x85C, WeatherTransition = 0x876;
 constexpr DWORD PrecipitationBox = 0x44, PrecipitationIntensity = 0x48, PrecipitationStorm = 0x4C;
 constexpr DWORD PrecipitationSnow = 0x50, PrecipitationOverride = 0x5D;
+// Particle store: camera position at +4 from the last update, capacity at +0x40, live count at +0x54, particles at
+// +0x58. The spawner (0xA3FE40) appends at most 10 a frame at the end. +0x5C is set while a 100 m ray up from the
+// camera hits cover (0xA54160): then nothing spawns and particles leaving the box are dropped.
+constexpr DWORD PrecipitationCamera = 0x4, PrecipitationCapacity = 0x40, PrecipitationCount = 0x54;
+constexpr DWORD PrecipitationParticles = 0x58, PrecipitationSheltered = 0x5C;
 constexpr float StockBox = 3.0f;
 // The particle step (0xA7C460) scales the frame time by four constants: rain drifts sideways at 3 and falls at 15
 // m/s, snow drifts at 4 x 0.15 and falls at 1 m/s. These are the addresses of those mulss operands.
@@ -167,6 +173,11 @@ struct State
     float washed{};
     float nextReport{};
     std::mt19937 random{GetTickCount()};
+    // Precipitation particles: the count last frame, particles spread since the last report, and when the spawn
+    // reports end.
+    unsigned particles{};
+    unsigned spread{};
+    float particleLogUntil{}, nextParticleLog{};
 } state;
 
 /// Test Tour progress. result is written by the capture callback on a worker thread.
@@ -649,6 +660,40 @@ void AdvanceTour(const Look& look, const Look& applied)
         BeginTourStep();
 }
 
+/// Spreads particles spawned since the last frame through the box, and logs the spawn twice a second while
+/// particleLogUntil runs.
+void SpreadNewParticles(BYTE* precipitation)
+{
+    auto* particles = Field<weather::Particle*>(precipitation, PrecipitationParticles);
+    const unsigned count = Field<unsigned>(precipitation, PrecipitationCount);
+    const unsigned capacity = Field<unsigned>(precipitation, PrecipitationCapacity);
+    if (!particles || count > capacity)
+        return;
+    if (count > state.particles)
+    {
+        const float centre[3]{Field<float>(precipitation, PrecipitationCamera),
+                              Field<float>(precipitation, PrecipitationCamera + 4),
+                              Field<float>(precipitation, PrecipitationCamera + 8)};
+        weather::Spread(particles, state.particles, count, centre, Field<float>(precipitation, PrecipitationBox),
+            state.random);
+        state.spread += count - state.particles;
+    }
+    state.particles = count;
+    if (state.elapsed > state.particleLogUntil || state.elapsed < state.nextParticleLog)
+        return;
+    state.nextParticleLog = state.elapsed + 0.5f;
+    unsigned snow{};
+    for (unsigned i = 0; i < count; ++i)
+        snow += particles[i].type == 1;
+    char line[200];
+    std::snprintf(line, sizeof(line), "Precipitation: %u particles (%u snow) of %u, %u spread in 0.5 s, %s.", count, snow,
+        static_cast<unsigned>(capacity * std::max(Field<float>(precipitation, PrecipitationIntensity),
+            Field<float>(precipitation, PrecipitationStorm))), state.spread,
+        Field<BYTE>(precipitation, PrecipitationSheltered) ? "under cover, not spawning" : "open sky");
+    logFile.Write(line);
+    state.spread = 0;
+}
+
 /// Runs once per frame before the game updates its environment.
 void Update(BYTE* environment)
 {
@@ -717,6 +762,7 @@ void Update(BYTE* environment)
         state.forced = want;
         if (state.forced >= 0)
         {
+            state.particleLogUntil = state.elapsed + 5.0f;
             state.from = state.to = static_cast<Kind>(state.forced);
             state.progress = 1;
             state.started = true;
@@ -770,6 +816,7 @@ void Update(BYTE* environment)
         Field<float>(precipitation, PrecipitationBox) = std::clamp(a.box, 1.0f, StockBox);
         drops = {a.wind, -15.0f * a.fall, a.wind / 4.0f, -a.fall};
         state.overriding = true;
+        SpreadNewParticles(precipitation);
     }
     else if (state.overriding)
     {
