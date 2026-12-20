@@ -331,11 +331,16 @@ void Dust()
     Check(StormFor(sand) == 0 && StormFor(KindLook(Kind::Thunderstorm)) > 0, "sand brings no lightning");
     const Color dust = DropColor(sand);
     Check(dust.r > dust.g && dust.g > dust.b, "sand particles are tan");
-    for (const Kind kind : {Kind::Rain, Kind::Snowfall, Kind::Blizzard, Kind::Clear})
+    for (const Kind kind : {Kind::Rain, Kind::Thunderstorm, Kind::Clear})
     {
         const Color color = DropColor(KindLook(kind));
         Check(color.r == kStockDrops.r && color.g == kStockDrops.g && color.b == kStockDrops.b,
-            "rain and snow keep the stock colour");
+            "rain keeps the stock colour");
+    }
+    for (const Kind kind : {Kind::Snowfall, Kind::Blizzard})
+    {
+        const Color color = DropColor(KindLook(kind));
+        Check(color.r > 0.9f && color.g > 0.9f && color.b - color.r < 0.1f, "snowflakes are white");
     }
     const Look fading = Combine(Only(Biome::Desert), Kind::Sandstorm, Kind::Clear, 0.5f, true, true, true);
     Check(fading.dust > 0.2f && fading.dust < 0.8f, "sand fades with the weather");

@@ -20,7 +20,7 @@ The mod drives the game's own cloud cover, precipitation, sky gradients and fog.
 | Day Length | Real minutes from 06:00 to 18:00. Vanilla (about 42), 20, 30 (default), 45 or 60. |
 | Night Length | Real minutes from 18:00 to 06:00. Vanilla (about 8), 10, 15 (default), 20 or 30. |
 
-Rain falls as snow in the snow biome, thunderstorms there are blizzards, and storms in the desert are sandstorms. Thunderstorms bring the game's lightning. A mission or cutscene that sets the weather keeps it for 10 minutes. Any other change to the cloud cover, such as loading a save, keeps it for 20 s before the cycle fades back in.
+Rain falls as snow in the snow biome, thunderstorms there are blizzards, and storms in the desert are sandstorms. Thunderstorms bring the game's lightning. Snowflakes are drawn white instead of the game's blue-violet, and sandstorms blow tan sand particles sideways past the camera with no rain sound or lightning. A mission or cutscene that sets the weather keeps it for 10 minutes. Any other change to the cloud cover, such as loading a save, keeps it for 20 s before the cycle fades back in.
 
 | Biome | Clear | Cloudy | Overcast | Rain | Storm | Fog | Snowfall | Blizzard | Sandstorm |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

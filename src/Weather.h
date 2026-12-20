@@ -347,11 +347,15 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
 constexpr Color kStockDrops{0.654f, 0.572f, 0.921f};
 /// <summary>Precipitation colour of blowing sand.</summary>
 constexpr Color kDustDrops{0.95f, 0.66f, 0.36f};
+/// <summary>Precipitation colour of snowflakes.</summary>
+constexpr Color kSnowDrops{0.92f, 0.94f, 0.98f};
 
 /// <summary>Returns the colour the game draws rain and snow particles with for a look.</summary>
+/// <remarks>The game draws rain and snow in one colour. Snow takes over from a snow share of 0.5 to 0.8.</remarks>
 inline Color DropColor(const Look& look)
 {
-    return Lerp(kStockDrops, kDustDrops, std::clamp(look.dust, 0.0f, 1.0f));
+    const float snow = std::clamp((look.snow - 0.5f) / 0.3f, 0.0f, 1.0f) * (look.rain > 0 ? 1.0f : 0.0f);
+    return Lerp(Lerp(kStockDrops, kSnowDrops, snow), kDustDrops, std::clamp(look.dust, 0.0f, 1.0f));
 }
 
 /// <summary>Returns the precipitation storm value, which lets the game draw lightning.</summary>
