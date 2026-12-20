@@ -9,11 +9,13 @@ namespace weather {
 /// <param name="weather">False lets the volumetric clouds follow the game's rain.</param>
 /// <param name="heat">Hot hours of the day, 0 to 1. Raises the haze under a clear sky.</param>
 /// <param name="washed">Recent rain, 0 to 1. Lowers the haze.</param>
-/// <remarks>The height fog density follows the game fog's density and distance multipliers together.</remarks>
+/// <remarks>The height fog density follows the game fog's density and distance multipliers together, doubled by
+/// full ground fog.</remarks>
 inline GraphicsOptionsAtmosphereV1 AtmosphereFor(const Look& look, bool weather, float heat, float washed)
 {
     GraphicsOptionsAtmosphereV1 out{sizeof(out)};
-    out.fogDensity = std::clamp(std::sqrt(look.fogDensity / std::max(0.05f, look.fogDistance)), 0.0f, 8.0f);
+    out.fogDensity = std::clamp(std::sqrt(look.fogDensity / std::max(0.05f, look.fogDistance)) *
+        (1.0f + std::clamp(look.ground, 0.0f, 1.0f)), 0.0f, 10.0f);
     out.fogColor[0] = look.air.fog.r;
     out.fogColor[1] = look.air.fog.g;
     out.fogColor[2] = look.air.fog.b;

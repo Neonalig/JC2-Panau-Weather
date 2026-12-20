@@ -2,19 +2,25 @@
 #include "Atmosphere.h"
 #include "Cheats.h"
 #include "JC2Callbacks.h"
+#include "JC2Display.h"
 #include "JC2GameplayPatches.h"
 #include "JC2Handlers.h"
 #include "JC2Logging.h"
 #include "JC2Settings.h"
 #include "JC2Startup.h"
 #include "Lighting.h"
+#include "JC2Window.h"
 #include "Shimmer.h"
+#include "Tour.h"
 #include "Weather.h"
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <random>
+#include <vector>
 
 namespace
 {
@@ -33,11 +39,18 @@ constexpr DWORD EnvironmentLight = 0x214, EnvironmentWeather = 0x4CC, Environmen
 constexpr DWORD ColorTableBytes = kRows * 16;
 constexpr int ColorTables = 4;
 // Weather: fog blocks at +0xE4, precipitation at +0x204, cloud cover at +0x85C, cover transition flag at +0x876.
-// Precipitation: intensity at +0x48, storm at +0x4C, snow share at +0x50. The weather update keeps those three when
-// the byte at +0x5D is set.
+// Precipitation (0xA49AA0): 1,000 particles kept in a box of half size +0x44 (3 m) around the camera, intensity at
+// +0x48, storm at +0x4C, snow share at +0x50. The update (0xA444D0) draws intensity x 1,000 of them, each one snow
+// with the odds of the snow share. The weather update keeps intensity, storm and snow share when the byte at +0x5D
+// is set. Rain sound follows intensity x (1 - snow share) (0xA40080).
 constexpr DWORD WeatherFog = 0xE4, WeatherPrecipitation = 0x204, WeatherCover = 0x85C, WeatherTransition = 0x876;
-constexpr DWORD PrecipitationIntensity = 0x48, PrecipitationStorm = 0x4C, PrecipitationSnow = 0x50;
-constexpr DWORD PrecipitationOverride = 0x5D;
+constexpr DWORD PrecipitationBox = 0x44, PrecipitationIntensity = 0x48, PrecipitationStorm = 0x4C;
+constexpr DWORD PrecipitationSnow = 0x50, PrecipitationOverride = 0x5D;
+constexpr float StockBox = 3.0f;
+// The particle step (0xA7C460) scales the frame time by four constants: rain drifts sideways at 3 and falls at 15
+// m/s, snow drifts at 4 x 0.15 and falls at 1 m/s. These are the addresses of those mulss operands.
+constexpr DWORD RainSideOperand = 0xA7C488, SnowFallOperand = 0xA7C49E, RainFallOperand = 0xA7C4A6;
+constexpr DWORD SnowSideOperand = 0xA7C4C3;
 // Climate map: band (b >> 3) & 7 is 0 temperate, 1 snow, 2 desert, 3 jungle.
 constexpr DWORD ClimateMapVa = 0x1381AF8, ClimateAtVa = 0xA5EB50;
 // Camera manager: active camera at +0x10, world matrix at +0x24.
@@ -54,7 +67,15 @@ constexpr float ScriptedHold = 600.0f, ExternalHold = 20.0f;
 BYTE* game{};
 jc2::logging::Live logFile;
 jc2::LiveSettings liveSettings{"jc2.panau-weather"};
-std::filesystem::path ini;
+std::filesystem::path ini, gameRoot;
+// A Test Tour setting change waiting for the next weather update, or -1.
+int tourRequest{-1};
+
+/// Particle speeds the precipitation step reads, in its own units. Stock until a weather is driven.
+struct DropSpeeds
+{
+    float rainSide{3}, rainFall{-15}, snowSide{0.15f}, snowFall{-1};
+} drops;
 
 struct Options
 {
@@ -98,6 +119,8 @@ void ReadOptions()
     options.customClock = options.dayMinutes > 0 || options.nightMinutes > 0;
     logFile.Enable(jc2::logging::Enabled(ini.c_str(), L"General"));
     options.cheats = cheats::Read(ini, [](const char* message) { logFile.Write(message); });
+    if (options.cheats.tour >= 0)
+        tourRequest = options.cheats.tour;
     char line[200];
     std::snprintf(line, sizeof(line), "Settings: weather cycle %s, bad weather x%.1f, weather length %.0f min, day %d "
         "min, night %d min, biome lighting %s, heat shimmer %.1f px.", options.weather ? "Varied" : "Vanilla",
@@ -130,7 +153,8 @@ struct State
     float stockColors[ColorTables][kRows * 4]{}, writtenColors[ColorTables][kRows * 4]{};
     Fog stockFog[FogSets]{}, writtenFog[FogSets]{};
     bool tablesWritten{};
-    // Weather the Set Weather cheat holds, or -1. snap skips the fade of the written values for one frame.
+    // Weather the Set Weather cheat or the Test Tour holds, -1 for the cycle, -2 to choose again. snap skips the fade
+    // of the written values for one frame.
     int forced{-1};
     bool snap{};
     // Graphics Options atmosphere: the export, the values sent last, and recent rain for the haze.
@@ -141,6 +165,24 @@ struct State
     float nextReport{};
     std::mt19937 random{GetTickCount()};
 } state;
+
+/// Test Tour progress. result is written by the capture callback on a worker thread.
+struct TourRun
+{
+    std::vector<tour::Step> steps;
+    size_t step{};
+    float stepStart{}, captureStart{};
+    bool active{}, capturing{}, snapBiomes{};
+    int saved{}, failed{};
+    std::filesystem::path folder;
+    std::FILE* table{};
+    std::atomic<int> result{-1};
+} run;
+
+const tour::Step* TourStep()
+{
+    return run.active ? &run.steps[run.step] : nullptr;
+}
 
 float Roll()
 {
@@ -185,12 +227,13 @@ void Survey()
         return;
     std::memcpy(state.position, p, sizeof(p));
     Biomes target;
-    if (options.cheats.biome >= 0)
+    const int forcedBiome = TourStep() ? static_cast<int>(TourStep()->biome) : options.cheats.biome;
+    if (forcedBiome >= 0)
     {
         target.share[0] = 0;
-        target.share[options.cheats.biome] = 1;
+        target.share[forcedBiome] = 1;
         state.target = target;
-        state.cityShare = options.cheats.biome == static_cast<int>(Biome::City) ? 1.0f : 0.0f;
+        state.cityShare = forcedBiome == static_cast<int>(Biome::City) ? 1.0f : 0.0f;
         return;
     }
     target.share[0] = 0;
@@ -265,23 +308,37 @@ void TakeStockTables(BYTE* environment, BYTE* weatherObject)
         std::memcpy(state.stockColors[t], colors + t * ColorTableBytes, ColorTableBytes);
     std::memcpy(state.stockFog, fog, sizeof(state.stockFog));
     state.environment = environment;
-    char line[200];
+    char line[512];
     const Fog& day = state.stockFog[Day];
-    std::snprintf(line, sizeof(line), "Took the stock sky colours and fog. Day fog %.0f/%.0f/%.4f/%.0f/%.0f, noon "
-        "sky %.3f %.3f %.3f.", day.start, day.end, day.density, day.height, day.range, state.stockColors[0][12 * 4],
-        state.stockColors[0][12 * 4 + 1], state.stockColors[0][12 * 4 + 2]);
+    std::snprintf(line, sizeof(line), "Took the stock sky colours and fog. Day fog start/end/density/height/range "
+        "%.0f/%.0f/%.4f/%.0f/%.0f, rain %.0f/%.0f/%.4f/%.0f/%.0f, snow %.0f/%.0f/%.4f/%.0f/%.0f.", day.start, day.end,
+        day.density, day.height, day.range, state.stockFog[RainDay].start, state.stockFog[RainDay].end,
+        state.stockFog[RainDay].density, state.stockFog[RainDay].height, state.stockFog[RainDay].range,
+        state.stockFog[SnowDay].start, state.stockFog[SnowDay].end, state.stockFog[SnowDay].density,
+        state.stockFog[SnowDay].height, state.stockFog[SnowDay].range);
     logFile.Write(line);
+    for (int t = 0; t < ColorTables; ++t)
+    {
+        const float* c = state.stockColors[t];
+        constexpr int noon = 12 * 4, rain = (kHours + 12) * 4, snow = (2 * kHours + 12) * 4;
+        std::snprintf(line, sizeof(line), "Stock colour table %d at noon: clear %.3f %.3f %.3f, rain %.3f %.3f %.3f, "
+            "snow %.3f %.3f %.3f.", t, c[noon], c[noon + 1], c[noon + 2], c[rain], c[rain + 1], c[rain + 2], c[snow],
+            c[snow + 1], c[snow + 2]);
+        logFile.Write(line);
+    }
 }
 
 void WriteTables(BYTE* environment, BYTE* weatherObject, const Look& look)
 {
+    float camera[3];
+    const float height = CameraPosition(camera) ? camera[1] : state.position[1];
     auto* colors = environment + EnvironmentColors;
     for (int t = 0; t < ColorTables; ++t)
     {
         TintColors(state.stockColors[t], state.writtenColors[t], look);
         std::memcpy(colors + t * ColorTableBytes, state.writtenColors[t], ColorTableBytes);
     }
-    ScaleFog(state.stockFog, state.writtenFog, look);
+    ScaleFog(state.stockFog, state.writtenFog, look, height);
     std::memcpy(weatherObject + WeatherFog, state.writtenFog, sizeof(state.writtenFog));
     auto* light = &Field<float>(environment, EnvironmentLight);
     light[0] = light[1] = light[2] = look.light;
@@ -295,16 +352,19 @@ void Approach(float& value, float target, float step)
 
 void Report(const Look& look, float hour)
 {
-    char line[512];
+    char line[768];
     const auto& s = state.biomes.share;
     std::snprintf(line, sizeof(line), "%02d:%02d, %.4f h/s. At %.0f %.0f %.0f: %s (temperate %.2f, jungle %.2f, desert "
         "%.2f, snow %.2f, city %.2f). Weather %s to %s %.0f%%, next in %.0f s%s. Cover %.2f, rain %.2f, snow %.2f, "
-        "gloom %.2f, fog x%.2f, distance x%.2f, light %.2f.",
+        "gloom %.2f, fog x%.2f, distance x%.2f, light %.2f, ground fog %.2f, drop box %.1f m, wind %.1f m/s, fall "
+        "x%.2f. Day fog written end %.0f, density %.4f, height %.0f, range %.0f.",
         static_cast<int>(hour), static_cast<int>(std::fmod(hour, 1.0f) * 60.0f),
         BandRate(options.customClock ? options.rates : ClockRates{}, hour), state.position[0], state.position[1],
         state.position[2], BiomeName(state.biomes.Dominant()), s[0], s[1], s[2], s[3], s[4], KindName(state.from),
         KindName(state.to), state.progress * 100.0f, state.remaining, state.holding ? ", held by a script" : "",
-        look.cover, look.rain, look.snow, look.gloom, look.fogDensity, look.fogDistance, look.light);
+        look.cover, look.rain, look.snow, look.gloom, look.fogDensity, look.fogDistance, look.light, look.ground,
+        look.box, look.wind, look.fall, state.writtenFog[Day].end, state.writtenFog[Day].density,
+        state.writtenFog[Day].height, state.writtenFog[Day].range);
     logFile.Write(line);
     if (!state.setAtmosphere)
         return;
@@ -349,6 +409,143 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
     state.atmosphereSent = state.setAtmosphere(&next) != 0;
 }
 
+void __cdecl TourShotDone(bool saved, void*)
+{
+    run.result = saved ? 1 : 0;
+}
+
+/// Sets the clock, weather and biome of the current tour step. They snap on the next update.
+void BeginTourStep()
+{
+    const auto& step = run.steps[run.step];
+    cheats::RequestHour(static_cast<float>(step.hour));
+    run.stepStart = state.elapsed;
+    run.capturing = false;
+    run.result = -1;
+    run.snapBiomes = true;
+    state.nextSurvey = 0;
+    state.forced = -2;
+    char line[160];
+    std::snprintf(line, sizeof(line), "Tour %zu/%zu: %s, %s, %02d:00", run.step + 1, run.steps.size(),
+        KindName(step.kind), BiomeName(step.biome), step.hour);
+    jc2::ShowToast(line, jc2::HudStatusIcon::Info);
+    logFile.Write(line);
+}
+
+void EndTour(const char* reason)
+{
+    if (!run.active)
+        return;
+    run.active = false;
+    run.capturing = false;
+    state.forced = -2;
+    if (run.table)
+        std::fclose(run.table);
+    run.table = nullptr;
+    char line[512];
+    std::snprintf(line, sizeof(line), "Test Tour %s after %zu of %zu steps: %d shots saved, %d failed, in %s.", reason,
+        run.step, run.steps.size(), run.saved, run.failed, run.folder.string().c_str());
+    logFile.Write(line);
+    const auto relative = (std::filesystem::path(L"JC2AssetComposition") / L"Captures" / run.folder.filename()).string();
+    std::snprintf(line, sizeof(line), "Tour %s: %d Shots in %s", reason, run.saved, relative.c_str());
+    jc2::ShowToast(line, run.failed || run.step < run.steps.size() ? jc2::HudStatusIcon::Warning :
+        jc2::HudStatusIcon::Success);
+}
+
+void StartTour(tour::Mode mode)
+{
+    EndTour("Stopped");
+    run.steps = tour::Steps(mode);
+    if (run.steps.empty())
+        return;
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    wchar_t name[32];
+    std::wcsftime(name, 32, L"Tour-%Y%m%d-%H%M%S", &local);
+    run.folder = gameRoot / L"JC2AssetComposition" / L"Captures" / name;
+    std::error_code error;
+    std::filesystem::create_directories(run.folder, error);
+    if (error || _wfopen_s(&run.table, (run.folder / L"index.csv").c_str(), L"w") || !run.table)
+    {
+        logFile.Write("Test Tour could not create its capture folder.");
+        jc2::ShowToast("Tour Failed: No Capture Folder", jc2::HudStatusIcon::Failure);
+        return;
+    }
+    std::fputs("step,file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,fall,"
+        "fog end,fog density,fog height,fog range,go fog,go clouds,go haze\n", run.table);
+    run.active = true;
+    run.step = 0;
+    run.saved = run.failed = 0;
+    char line[512];
+    std::snprintf(line, sizeof(line), "Test Tour %s started: %zu steps of %.0f s, saving to %s.",
+        mode == tour::Mode::Full ? "Full" : "Quick", run.steps.size(), tour::kSettleSeconds,
+        run.folder.string().c_str());
+    logFile.Write(line);
+    BeginTourStep();
+}
+
+std::filesystem::path TourShotPath()
+{
+    const auto& step = run.steps[run.step];
+    wchar_t name[96];
+    std::swprintf(name, 96, L"%03zu-%hs-%hs-%02d00.png", run.step + 1, KindName(step.kind), BiomeName(step.biome),
+        step.hour);
+    return run.folder / name;
+}
+
+/// Takes the shot once the step has held long enough and the written values reached the look, then moves on.
+void AdvanceTour(const Look& look, const Look& applied)
+{
+    if (!run.active)
+        return;
+    if (!run.capturing)
+    {
+        const bool settled = std::fabs(applied.cover - look.cover) < 0.01f &&
+            std::fabs(applied.fogDensity - look.fogDensity) < 0.01f && std::fabs(applied.light - look.light) < 0.01f;
+        if (state.elapsed - run.stepStart < tour::kSettleSeconds || !settled || run.snapBiomes)
+            return;
+        run.result = -1;
+        if (!jc2::CaptureScene(TourShotPath().c_str(), &TourShotDone))
+        {
+            logFile.Write("Asset Composition refused the tour screenshot. Asset Composition 0.17.1 or later is "
+                "needed.");
+            EndTour("Failed");
+            return;
+        }
+        run.capturing = true;
+        run.captureStart = state.elapsed;
+        return;
+    }
+    const int result = run.result;
+    if (result < 0 && state.elapsed - run.captureStart < tour::kCaptureTimeout)
+        return;
+    const bool saved = result == 1;
+    if (saved)
+        ++run.saved;
+    else
+        ++run.failed;
+    const auto& step = run.steps[run.step];
+    const Fog& fog = state.writtenFog[Day];
+    const auto& go = state.atmosphere;
+    const bool sent = state.atmosphereSent;
+    std::fprintf(run.table, "%zu,%s,%s,%s,%02d:00,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.0f,"
+        "%.5f,%.0f,%.0f,%.2f,%.2f,%.2f\n", run.step + 1, TourShotPath().filename().string().c_str(),
+        KindName(step.kind), BiomeName(step.biome), step.hour, saved ? "yes" : "no", applied.cover, applied.rain,
+        applied.snow, applied.gloom, applied.fogDensity, applied.fogDistance, applied.light, applied.ground,
+        applied.box, applied.wind, applied.fall, fog.end, fog.density, fog.height, fog.range,
+        sent ? go.fogDensity : 1.0f, sent ? go.cloudCoverage : -1.0f, sent ? go.haze : 1.0f);
+    std::fflush(run.table);
+    char line[256];
+    std::snprintf(line, sizeof(line), saved ? "Tour shot %zu saved: %s." : "Tour shot %zu failed: %s.", run.step + 1,
+        TourShotPath().filename().string().c_str());
+    logFile.Write(line);
+    if (++run.step >= run.steps.size())
+        EndTour("Complete");
+    else
+        BeginTourStep();
+}
+
 /// Runs once per frame before the game updates its environment.
 void Update(BYTE* environment)
 {
@@ -369,10 +566,25 @@ void Update(BYTE* environment)
     if (!weatherObject || !precipitation)
         return;
 
+    if (tourRequest >= 0)
+    {
+        const auto mode = static_cast<tour::Mode>(tourRequest);
+        tourRequest = -1;
+        if (mode == tour::Mode::Off)
+            EndTour("Cancelled");
+        else
+            StartTour(mode);
+    }
     if (state.elapsed >= state.nextSurvey)
     {
         state.nextSurvey = state.elapsed + 0.5f;
         Survey();
+        if (run.snapBiomes)
+        {
+            run.snapBiomes = false;
+            state.biomes = state.target;
+            state.snap = true;
+        }
     }
     // Biomes blend over about 10 s, so flying across a border fades the lighting.
     state.biomes = Approach(state.biomes, state.target, dt, 0.1f);
@@ -394,10 +606,12 @@ void Update(BYTE* environment)
             state.applied.cover = cover;
     }
 
-    // Set Weather holds a weather until Cycle is chosen, over scripted holds too. Cycle then picks the next weather.
-    if (options.cheats.weather != state.forced)
+    // Set Weather and the Test Tour hold a weather in every biome until Cycle is chosen, over scripted holds too.
+    // Cycle then picks the next weather.
+    const int want = TourStep() ? static_cast<int>(TourStep()->kind) : options.cheats.weather;
+    if (want != state.forced)
     {
-        state.forced = options.cheats.weather;
+        state.forced = want;
         if (state.forced >= 0)
         {
             state.from = state.to = static_cast<Kind>(state.forced);
@@ -412,7 +626,8 @@ void Update(BYTE* environment)
     if (options.weather && !forced)
         Cycle(dt);
     const bool driveWeather = forced || (options.weather && !hold);
-    const Look look = Combine(state.biomes, state.from, state.to, state.progress, driveWeather, options.lighting);
+    const Look look = Combine(state.biomes, state.from, state.to, state.progress, driveWeather, options.lighting,
+        forced);
     // Written values follow the look with a 6 s time constant so holds, loads and setting changes fade.
     const float step = state.snap ? 1.0f : 1.0f - std::exp(-dt / 6.0f);
     state.snap = false;
@@ -426,6 +641,10 @@ void Update(BYTE* environment)
     Approach(a.fogDensity, look.fogDensity, step);
     Approach(a.fogDistance, look.fogDistance, step);
     Approach(a.light, look.light, step);
+    Approach(a.ground, look.ground, step);
+    Approach(a.box, look.box, step);
+    Approach(a.wind, look.wind, step);
+    Approach(a.fall, look.fall, step);
     a.tint = weather::Lerp(a.tint, look.tint, step);
     Approach(a.whiten, look.whiten, step);
     Approach(a.snowSky, look.snowSky, step);
@@ -444,11 +663,15 @@ void Update(BYTE* environment)
         Field<float>(precipitation, PrecipitationIntensity) = a.rain;
         Field<float>(precipitation, PrecipitationStorm) = std::max(0.0f, a.rain * 1.5f - 1.0f);
         Field<float>(precipitation, PrecipitationSnow) = a.snow;
+        Field<float>(precipitation, PrecipitationBox) = std::clamp(a.box, 1.0f, StockBox);
+        drops = {a.wind, -15.0f * a.fall, a.wind / 4.0f, -a.fall};
         state.overriding = true;
     }
     else if (state.overriding)
     {
         Field<BYTE>(precipitation, PrecipitationOverride) = 0;
+        Field<float>(precipitation, PrecipitationBox) = StockBox;
+        drops = {};
         state.overriding = false;
     }
 
@@ -467,6 +690,7 @@ void Update(BYTE* environment)
         state.nextReport = state.elapsed + 10.0f;
         Report(a, hour);
     }
+    AdvanceTour(look, a);
 }
 
 bool SafeUpdate(BYTE* environment)
@@ -508,13 +732,15 @@ void __fastcall ClockTick(BYTE* clock, void*)
     if (setHour >= 0)
         Field<float>(clock, ClockHour) = setHour;
     const auto& c = options.cheats;
-    if (!options.customClock && !c.freeze && c.speed == 1)
+    // The Test Tour holds the clock for its shots.
+    const bool freeze = c.freeze || run.active;
+    if (!options.customClock && !freeze && c.speed == 1)
         return tick(clock);
     auto& scale = Field<float>(clock, ClockScale);
     const float hour = Field<float>(clock, ClockHour);
     const float stock = scale;
     const float rate = options.customClock ? BandRate(options.rates, hour) / BandRate(ClockRates{}, hour) : 1.0f;
-    scale = c.freeze ? 0.0f : stock * rate * c.speed;
+    scale = freeze ? 0.0f : stock * rate * c.speed;
     tick(clock);
     scale = stock;
 }
@@ -573,6 +799,29 @@ void ChainSites()
     }
 }
 
+/// Points the precipitation step's speed operands at drops.
+bool PointDropSpeeds()
+{
+    const struct
+    {
+        DWORD va;
+        const float* value;
+    } operands[]{{RainSideOperand, &drops.rainSide}, {RainFallOperand, &drops.rainFall},
+                 {SnowSideOperand, &drops.snowSide}, {SnowFallOperand, &drops.snowFall}};
+    for (const auto& operand : operands)
+    {
+        auto* target = At<BYTE*>(operand.va);
+        DWORD protection{};
+        if (!VirtualProtect(target, sizeof(DWORD), PAGE_EXECUTE_READWRITE, &protection))
+            return false;
+        const auto address = reinterpret_cast<DWORD>(operand.value);
+        std::memcpy(target, &address, sizeof(address));
+        VirtualProtect(target, sizeof(DWORD), protection, &protection);
+    }
+    FlushInstructionCache(GetCurrentProcess(), At<BYTE*>(RainSideOperand), SnowSideOperand + 4 - RainSideOperand);
+    return true;
+}
+
 bool Install()
 {
     ReadOptions();
@@ -581,6 +830,8 @@ bool Install()
     const bool hooked = jc2::WriteGameplayPatches(game, patches, true, timing);
     logFile.Write(hooked ? "Hooked the clock tick and the environment update." :
         "Could not write the clock and environment call sites. Weather stays stock.");
+    logFile.Write(PointDropSpeeds() ? "Pointed the rain and snow particle speeds at the weather." :
+        "Could not write the rain and snow particle speeds. They stay stock.");
     auto** slot = At<void**>(DayCycleSlotVa);
     nextDayCycle = *slot;
     if (nextDayCycle != At<void*>(DayCycleVa))
@@ -589,7 +840,7 @@ bool Install()
         "Hooked the day cycle event." : "Could not hook the day cycle event. Scripted weather holds for 20 s only.");
     logFile.Write(shimmer::Install(game, [](const char* message) { logFile.Write(message); }) ?
         "Registered the heat shimmer pass." : "Could not register the heat shimmer pass. Check Asset Composition "
-        "0.16.0 or later.");
+        "0.17.1 or later.");
     return hooked;
 }
 }
@@ -604,6 +855,7 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     if (!length || length >= MAX_PATH)
         return;
     const auto root = std::filesystem::path(exe).parent_path();
+    gameRoot = root;
     ini = jc2::SettingsFile(root, "jc2.panau-weather");
     game = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
     logFile.Begin((root / L"JC2PanauWeather.log").c_str(), jc2::logging::Enabled(ini.c_str(), L"General"));

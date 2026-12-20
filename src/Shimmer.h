@@ -11,7 +11,7 @@ using LogLine = void (*)(const char* message);
 void SetStrength(float pixels) noexcept;
 
 /// <summary>Registers the heat shimmer pass before the HUD.</summary>
-/// <remarks>image is the JC2 module base. The pass reads the game's depth copy and camera and offsets distant pixels
+/// <remarks>image is the JC2 module base. The pass reads the game's linear depth copy and camera and offsets distant pixels
 /// with a rising wave. Returns false when Asset Composition cannot take the callback.</remarks>
 bool Install(BYTE* image, LogLine log);
 }

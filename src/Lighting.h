@@ -65,12 +65,19 @@ inline void TintColors(const float* stock, float* out, const Look& look)
     }
 }
 
+/// <summary>Top of the ground fog layer above the camera, and its depth, in metres.</summary>
+/// <remarks>The game's fog thickens below height and fades out over range above it, so a low height with a short
+/// range keeps the fog near the ground.</remarks>
+constexpr float kGroundFogTop = 40.0f, kGroundFogRange = 160.0f;
+
 /// <summary>Writes the fog blocks for a look.</summary>
+/// <param name="cameraHeight">Camera altitude in metres. The ground fog layer sits around it.</param>
 /// <remarks>Day and night move towards their rain blocks by gloom and towards their snow blocks by snowSky, then
-/// every block takes the density and distance multipliers. Density stays at or below 0.05 and the end distance at or
-/// above 250 m.</remarks>
-inline void ScaleFog(const Fog (&stock)[FogSets], Fog (&out)[FogSets], const Look& look)
+/// every block takes the density and distance multipliers and moves its layer towards the camera by ground. Density
+/// stays at or below 0.05 and the end distance at or above 250 m.</remarks>
+inline void ScaleFog(const Fog (&stock)[FogSets], Fog (&out)[FogSets], const Look& look, float cameraHeight)
 {
+    const float ground = std::clamp(look.ground, 0.0f, 1.0f);
     const float gloom = std::clamp(look.gloom, 0.0f, 1.0f), snowSky = std::clamp(look.snowSky, 0.0f, 1.0f);
     const auto mix = [](const Fog& a, const Fog& b, float t) {
         Fog f = a;
@@ -93,6 +100,8 @@ inline void ScaleFog(const Fog (&stock)[FogSets], Fog (&out)[FogSets], const Loo
         f.end = std::max(250.0f, f.end * look.fogDistance);
         if (f.start > 0)
             f.start = std::min(f.start * look.fogDistance, f.end * 0.5f);
+        f.height += (cameraHeight + kGroundFogTop - f.height) * ground;
+        f.range += (kGroundFogRange - f.range) * ground;
         out[set] = f;
     }
 }

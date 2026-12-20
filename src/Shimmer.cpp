@@ -3,6 +3,7 @@
 #include <d3d10.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -12,8 +13,10 @@ namespace shimmer {
 namespace {
 using Microsoft::WRL::ComPtr;
 
-// CRenderEngine at 0x1191AB4. Its depth_buffer_copy render texture at +0x15C keeps the shader resource view at +8.
-constexpr DWORD kRenderEngine = 0xD91AB4, kDepthCopy = 0x15C, kRenderTextureView = 8;
+// CRenderEngine at 0x1191AB4. Its depth_buffer_copy render texture at +0x15C (0x92CA30) is a full size R32_FLOAT
+// target that the game's linear depth pass fills with the distance along the camera axis. A render texture keeps
+// its texture at +0 and shader resource view at +8 (0x950420).
+constexpr DWORD kRenderEngine = 0xD91AB4, kDepthCopy = 0x15C, kRenderTexture = 0, kRenderTextureView = 8;
 // Camera manager at 0x11919F4: active camera at +0x10, world matrix at +0x24, projection at +0xA4.
 constexpr DWORD kCameraWorld = 0xD919F4, kCamera = 0x10, kCameraTransform = 0x24, kCameraProjection = 0xA4;
 
@@ -41,10 +44,9 @@ float Reach(float2 uv)
 {
     uint width, height;
     sceneDepth.GetDimensions(width, height);
-    float depth = sceneDepth.Load(int3(clamp(int2(uv * float2(width, height)), 0, int2(width, height) - 1), 0));
-    if (depth >= 0.9999999)
+    float distance = sceneDepth.Load(int3(clamp(int2(uv * float2(width, height)), 0, int2(width, height) - 1), 0));
+    if (distance >= depthTerms.x)
         return saturate(1.0 - abs(uv.y - wave.z) * 30.0);
-    float distance = abs((depthTerms.z - depth * depthTerms.w) / (depth * depthTerms.y - depthTerms.x));
     return smoothstep(250.0, 1500.0, distance);
 }
 
@@ -91,7 +93,19 @@ std::atomic<float> strength{};
 BYTE* gameImage{};
 LogLine log{};
 Resources resources;
-bool failed{}, drawn{};
+bool failed{}, drawn{}, foundDepth{};
+// Why the pass last skipped a frame, logged once per reason: 1 no camera, 2 no depth copy, 3 wrong depth format.
+int skipped{};
+
+void Write(const char* message);
+
+void Skip(int reason, const char* message)
+{
+    if (skipped == reason)
+        return;
+    skipped = reason;
+    Write(message);
+}
 
 void Write(const char* message)
 {
@@ -185,23 +199,58 @@ T Read(const BYTE* base, DWORD offset)
     return value;
 }
 
-/// <summary>Reads the depth copy and the camera. Returns false during loading.</summary>
-bool ReadView(ID3D10ShaderResourceView*& depth, Constants& constants)
+/// <summary>Returns the game's linear depth target, or null during loading or when it is not the expected
+/// format.</summary>
+ID3D10ShaderResourceView* LinearDepth()
 {
     const auto* engine = Read<const BYTE*>(gameImage, kRenderEngine);
     const auto* depthCopy = engine ? Read<const BYTE*>(engine, kDepthCopy) : nullptr;
-    depth = depthCopy ? Read<ID3D10ShaderResourceView*>(depthCopy, kRenderTextureView) : nullptr;
+    auto* texture = depthCopy ? Read<ID3D10Texture2D*>(depthCopy, kRenderTexture) : nullptr;
+    auto* view = depthCopy ? Read<ID3D10ShaderResourceView*>(depthCopy, kRenderTextureView) : nullptr;
+    if (!texture || !view)
+    {
+        Skip(2, "Heat shimmer found no depth copy on the render engine and waits for one.");
+        return nullptr;
+    }
+    D3D10_TEXTURE2D_DESC desc{};
+    texture->GetDesc(&desc);
+    if (desc.Format != DXGI_FORMAT_R32_FLOAT || desc.SampleDesc.Count != 1)
+    {
+        char line[128];
+        std::snprintf(line, sizeof(line), "Heat shimmer skips a depth copy of format %d with %u samples.",
+            static_cast<int>(desc.Format), desc.SampleDesc.Count);
+        Skip(3, line);
+        return nullptr;
+    }
+    if (!foundDepth)
+    {
+        foundDepth = true;
+        char line[96];
+        std::snprintf(line, sizeof(line), "Heat shimmer reads the %ux%u linear depth copy.", desc.Width, desc.Height);
+        Write(line);
+    }
+    return view;
+}
+
+/// <summary>Reads the depth copy and the camera. Returns false during loading.</summary>
+bool ReadView(ID3D10ShaderResourceView*& depth, Constants& constants)
+{
     const auto* cameras = Read<const BYTE*>(gameImage, kCameraWorld);
     const auto* camera = cameras ? Read<const BYTE*>(cameras, kCamera) : nullptr;
-    if (!depth || !camera)
+    if (!camera)
+    {
+        Skip(1, "Heat shimmer found no camera and waits for one.");
+        return false;
+    }
+    depth = LinearDepth();
+    if (!depth)
         return false;
     float m[16], p[16];
     std::memcpy(m, camera + kCameraTransform, sizeof(m));
     std::memcpy(p, camera + kCameraProjection, sizeof(p));
-    constants.depthTerms[0] = p[10];
-    constants.depthTerms[1] = p[11];
-    constants.depthTerms[2] = p[14];
-    constants.depthTerms[3] = p[15];
+    // Sky from 95% of the far plane, the view distance at clip depth 1.
+    const float farPlane = std::fabs((p[14] - p[15]) / (p[11] - p[10]));
+    constants.depthTerms[0] = std::isfinite(farPlane) ? std::min(0.95f * farPlane, 1e6f) : 1e6f;
     // Horizon row: the level direction ahead of the camera, projected. Rows are right, up and back.
     const float forward[3]{-m[8], 0.0f, -m[10]};
     const float length = std::sqrt(forward[0] * forward[0] + forward[2] * forward[2]);

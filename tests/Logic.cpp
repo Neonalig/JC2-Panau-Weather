@@ -1,5 +1,6 @@
 #include "../src/Atmosphere.h"
 #include "../src/Lighting.h"
+#include "../src/Tour.h"
 #include <cstdio>
 #include <cstring>
 
@@ -89,6 +90,38 @@ void Mapping()
     Check(LocalKind(Kind::Snowfall, Biome::Jungle) == Kind::Rain, "snowfall is rain in the jungle");
     Check(LocalKind(Kind::Sandstorm, Biome::City) == Kind::Overcast, "sandstorm is overcast in the city");
     Check(KindLook(Kind::Thunderstorm).rain >= 0.9f, "thunderstorms reach the lightning threshold");
+}
+
+Biomes Only(Biome biome);
+
+void Forced()
+{
+    const Look snow = Combine(Only(Biome::Jungle), Kind::Snowfall, Kind::Snowfall, 1, true, true, true);
+    Check(snow.snow > 0.99f && snow.rain > 0.5f, "forced snowfall snows in the jungle");
+    const Look blizzard = Combine(Only(Biome::Temperate), Kind::Blizzard, Kind::Blizzard, 1, true, true, true);
+    const Look storm = Combine(Only(Biome::Temperate), Kind::Thunderstorm, Kind::Thunderstorm, 1, true, true, true);
+    Check(blizzard.snow > 0.99f && blizzard.wind > storm.wind && blizzard.box < KindLook(Kind::Snowfall).box,
+        "forced blizzard is dense, windy snow");
+    const Look sand = Combine(Only(Biome::Temperate), Kind::Sandstorm, Kind::Sandstorm, 1, true, true, true);
+    Check(sand.tint.r > sand.tint.b + 0.5f && sand.ground > 0.5f && sand.fogDistance < 0.2f,
+        "forced sandstorm is orange ground haze");
+    Check(Combine(Only(Biome::Temperate), Kind::Sandstorm, Kind::Sandstorm, 1, true, true).tint.b > 0.9f,
+        "the cycle keeps sandstorms in the desert");
+    const Look rain = KindLook(Kind::Rain);
+    Check(rain.box < 3 && rain.fall > 1 && storm.rain > rain.rain && storm.box < rain.box, "storms pour harder");
+    Check(KindLook(Kind::Fog).ground == 1, "fog weather is ground fog");
+}
+
+void Tours()
+{
+    const auto quick = tour::Steps(tour::Mode::Quick);
+    Check(quick.size() == 4u * kKinds, "quick tour is every weather at four hours");
+    Check(quick.front().hour == 13 && quick.back().hour == 0, "quick tour runs noon first");
+    Check(tour::Steps(tour::Mode::Full).size() == 4u * kKinds + (kBiomes - 1u) * kKinds, "full tour adds each biome");
+    Check(tour::Steps(tour::Mode::Off).empty(), "off has no steps");
+    Check(tour::HomeBiome(Kind::Blizzard) == Biome::Snow && tour::HomeBiome(Kind::Sandstorm) == Biome::Desert,
+        "tours shoot snow and sand in their biomes");
+    Check(quick.size() * tour::kSettleSeconds < 240, "quick tour takes a few minutes");
 }
 
 void Blending()
@@ -187,14 +220,50 @@ void Tables()
     Fog fog[FogSets], scaled[FogSets];
     for (int set = 0; set < FogSets; ++set)
         fog[set] = {{1, 1, 1, 1}, 200, 12000, 0.001f * (set + 1), -1800, 3000};
-    ScaleFog(fog, scaled, Look{});
+    ScaleFog(fog, scaled, Look{}, 300);
     Check(std::memcmp(fog, scaled, sizeof(fog)) == 0, "neutral look keeps the fog");
     Look thick;
     thick.fogDensity = 100;
     thick.fogDistance = 0.001f;
-    ScaleFog(fog, scaled, thick);
+    ScaleFog(fog, scaled, thick, 300);
     Check(scaled[Day].density <= 0.05f && scaled[Day].end >= 250 && scaled[Day].start <= scaled[Day].end * 0.5f,
         "fog stays in range");
+    Look ground;
+    ground.ground = 1;
+    ScaleFog(fog, scaled, ground, 300);
+    Check(Near(scaled[Night].height, 300 + kGroundFogTop, 1e-3f) && Near(scaled[Day].range, kGroundFogRange, 1e-3f),
+        "ground fog sits on the camera");
+    ground.ground = 0.5f;
+    ScaleFog(fog, scaled, ground, 300);
+    Check(scaled[Day].height > -1800 && scaled[Day].height < 340, "ground fog blends");
+}
+
+void Stock()
+{
+    float stock[kRows * 4], out[kRows * 4];
+    for (int i = 0; i < kRows * 4; ++i)
+        stock[i] = 0.05f + 0.4f * static_cast<float>((i * 7) % 11) / 11.0f;
+    const Look clear = Combine(Only(Biome::Temperate), Kind::Clear, Kind::Clear, 1, true, true);
+    TintColors(stock, out, clear);
+    constexpr int hours[]{0, 8, 13, 19};
+    bool same = true;
+    for (const int hour : hours)
+        for (int set = 0; set < 3; ++set)
+            for (int i = 0; i < 4; ++i)
+                same = same && out[(set * kHours + hour) * 4 + i] == stock[(set * kHours + hour) * 4 + i];
+    Check(same, "clear temperate keeps the stock colours at every hour");
+    Check(clear.light == 1 && clear.ground == 0 && clear.fogDensity == 1 && clear.fogDistance == 1,
+        "clear temperate keeps the stock sun and fog");
+    Fog fog[FogSets], scaled[FogSets];
+    for (int set = 0; set < FogSets; ++set)
+        fog[set] = {{0.4f, 0.5f, 0.6f, 1}, 200, 12000, 0.001f, -1806, 3006};
+    ScaleFog(fog, scaled, clear, 120);
+    Check(std::memcmp(fog, scaled, sizeof(fog)) == 0, "clear temperate keeps the stock fog");
+    for (int k = 0; k < kKinds; ++k)
+    {
+        const Look look = KindLook(static_cast<Kind>(k));
+        Check(look.tint.b <= look.tint.r && look.tint.b <= look.tint.g, "no weather tints blue");
+    }
 }
 }
 
@@ -203,9 +272,12 @@ int main()
     Clock();
     Selection();
     Mapping();
+    Forced();
+    Tours();
     Blending();
     Atmosphere();
     Tables();
+    Stock();
     if (!failures)
         std::printf("All checks passed.\n");
     return failures ? 1 : 0;

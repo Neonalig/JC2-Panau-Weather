@@ -62,10 +62,10 @@ inline Air KindAir(Kind kind)
     case Kind::Overcast: return {0.8f, 1.2f, {0.52f, 0.55f, 0.58f}, 0.45f};
     case Kind::Rain: return {0.9f, 0.9f, {0.45f, 0.48f, 0.52f}, 0.6f};
     case Kind::Thunderstorm: return {1.0f, 0.9f, {0.35f, 0.37f, 0.42f}, 0.7f};
-    case Kind::Fog: return {0.55f, 2.5f, {0.75f, 0.77f, 0.8f}, 0.6f};
+    case Kind::Fog: return {0.55f, 2.5f, {0.78f, 0.8f, 0.82f}, 0.7f};
     case Kind::Snowfall: return {0.85f, 1.3f, {0.82f, 0.85f, 0.9f}, 0.6f};
     case Kind::Blizzard: return {1.0f, 2.0f, {0.88f, 0.9f, 0.94f}, 0.8f};
-    case Kind::Sandstorm: return {0.35f, 3.0f, {0.72f, 0.5f, 0.3f}, 0.8f};
+    case Kind::Sandstorm: return {0.3f, 3.0f, {0.72f, 0.46f, 0.24f}, 0.9f};
     default: return {0.2f, 1.0f};
     }
 }
@@ -100,32 +100,37 @@ inline Air Mix(const Air& a, const Air& b, float t)
 /// <remarks>
 /// cover is the game's cloud amount, 1 for the stock sky. rain is the precipitation intensity, 0 to 1, and snow the
 /// share of it falling as snow. gloom moves clear-sky colours and fog towards the game's rain set, 0 to 1. fogDensity
-/// and fogDistance multiply the game's fog density and fog distance. light multiplies the sun light. tint multiplies
-/// fog and cloud colours. whiten moves them towards white, 0 to 1. snowSky moves clear-sky colours and fog towards
-/// the game's snow set, 0 to 1. air is the Graphics Options atmosphere.
+/// and fogDistance multiply the game's fog density and fog distance. light multiplies the sun light. ground moves the
+/// game's fog layer down to the camera, 0 to 1. box is the half size in metres of the volume around the camera that
+/// holds the precipitation particles, 3 in stock, so a smaller box packs them closer. wind is the sideways drift of
+/// the particles in metres per second and fall multiplies their stock fall speed. tint multiplies fog and cloud
+/// colours. whiten moves them towards white, 0 to 1. snowSky moves clear-sky colours and fog towards the game's snow
+/// set, 0 to 1. air is the Graphics Options atmosphere.
 /// </remarks>
 struct Look
 {
     float cover{1}, rain{}, snow{}, gloom{}, fogDensity{1}, fogDistance{1}, light{1};
+    float ground{}, box{3}, wind{3}, fall{1};
     Color tint{};
     float whiten{}, snowSky{};
     Air air{};
 };
 
 /// <summary>Returns the look of a weather type.</summary>
-/// <remarks>Rain at 0.9 or above lets the game draw lightning.</remarks>
+/// <remarks>Rain at 0.9 or above lets the game draw lightning. The game greys the sky and fog by the rain itself, so
+/// gloom stays low in rain and snow.</remarks>
 inline Look KindLook(Kind kind)
 {
     switch (kind)
     {
-    case Kind::Cloudy: return {0.95f, 0, 0, 0.15f, 1.15f, 0.9f, 0.9f};
-    case Kind::Overcast: return {1.3f, 0, 0, 0.55f, 1.6f, 0.65f, 0.72f};
-    case Kind::Rain: return {1.45f, 0.55f, 0, 0.7f, 1.8f, 0.55f, 0.62f};
-    case Kind::Thunderstorm: return {1.7f, 1.0f, 0, 0.9f, 2.2f, 0.45f, 0.5f};
-    case Kind::Fog: return {0.9f, 0, 0, 0.35f, 4.0f, 0.18f, 0.82f, {}, 0.35f};
-    case Kind::Snowfall: return {1.4f, 0.55f, 1, 0.5f, 2.5f, 0.45f, 0.75f, {}, 0.4f};
-    case Kind::Blizzard: return {1.7f, 1.0f, 1, 0.7f, 3.5f, 0.2f, 0.6f, {}, 0.6f};
-    case Kind::Sandstorm: return {0.8f, 0, 0, 0.2f, 4.0f, 0.18f, 0.7f, {1.0f, 0.74f, 0.48f}};
+    case Kind::Cloudy: return {0.95f, 0, 0, 0.15f, 1.15f, 0.9f, 0.95f};
+    case Kind::Overcast: return {1.3f, 0, 0, 0.5f, 1.6f, 0.65f, 0.85f, 0.1f};
+    case Kind::Rain: return {1.45f, 0.85f, 0, 0.3f, 1.8f, 0.5f, 0.8f, 0.25f, 2.3f, 3.5f, 1.2f};
+    case Kind::Thunderstorm: return {1.7f, 1.0f, 0, 0.35f, 2.2f, 0.4f, 0.7f, 0.35f, 1.8f, 7.0f, 1.4f};
+    case Kind::Fog: return {0.9f, 0, 0, 0.3f, 4.0f, 0.05f, 0.9f, 1.0f, 3, 3, 1, {}, 0.35f};
+    case Kind::Snowfall: return {1.4f, 0.85f, 1, 0.2f, 2.5f, 0.4f, 0.85f, 0.35f, 3.0f, 0.8f, 1.0f, {}, 0.4f};
+    case Kind::Blizzard: return {1.7f, 1.0f, 1, 0.3f, 3.5f, 0.12f, 0.75f, 0.8f, 2.0f, 9.0f, 3.5f, {}, 0.65f};
+    case Kind::Sandstorm: return {0.7f, 0, 0, 0.1f, 4.5f, 0.08f, 0.8f, 0.8f, 3, 3, 1, {1.0f, 0.62f, 0.34f}};
     default: return {0.6f, 0, 0, 0, 1, 1, 1};
     }
 }
@@ -137,10 +142,10 @@ inline Look BiomeLook(Biome biome)
 {
     switch (biome)
     {
-    case Biome::Jungle: return {1, 0, 0, 0, 1.35f, 0.85f, 1, {0.93f, 1.0f, 0.96f}};
-    case Biome::Desert: return {1, 0, 0, 0, 1.5f, 0.8f, 1, {1.1f, 0.97f, 0.8f}};
-    case Biome::Snow: return {1, 0, 0, 0, 2.2f, 0.55f, 1, {}, 0.5f, 0.6f};
-    case Biome::City: return {1, 0, 0, 0, 1.3f, 0.85f, 1, {1.04f, 1.0f, 0.92f}};
+    case Biome::Jungle: return {1, 0, 0, 0, 1.35f, 0.85f, 1, 0, 3, 3, 1, {0.93f, 1.0f, 0.96f}};
+    case Biome::Desert: return {1, 0, 0, 0, 1.5f, 0.8f, 1, 0, 3, 3, 1, {1.1f, 0.97f, 0.8f}};
+    case Biome::Snow: return {1, 0, 0, 0, 2.2f, 0.55f, 1, 0, 3, 3, 1, {}, 0.5f, 0.6f};
+    case Biome::City: return {1, 0, 0, 0, 1.3f, 0.85f, 1, 0, 3, 3, 1, {1.04f, 1.0f, 0.92f}};
     default: return {};
     }
 }
@@ -255,11 +260,14 @@ inline Biomes Approach(const Biomes& current, const Biomes& target, float second
 /// <param name="progress">Transition progress, 0 to 1.</param>
 /// <param name="weather">False leaves the weather neutral, for the stock cycle or a scripted hold.</param>
 /// <param name="biomeLighting">False leaves the biome lighting neutral.</param>
-inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bool weather, bool biomeLighting)
+/// <param name="exact">True keeps each weather type in every biome instead of its local stand-in.</param>
+inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bool weather, bool biomeLighting,
+                    bool exact = false)
 {
     const float t = std::clamp(progress, 0.0f, 1.0f);
     const float smooth = t * t * (3 - 2 * t);
-    Look out{0, 0, 0, 0, 0, 0, 0, {0, 0, 0}};
+    const auto here = [exact](Kind kind, Biome biome) { return exact ? kind : LocalKind(kind, biome); };
+    Look out{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0}};
     out.air = {0, 0, {0, 0, 0}, 0};
     float snowRain{};
     for (int i = 0; i < kBiomes; ++i)
@@ -268,8 +276,8 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         if (w <= 0)
             continue;
         const auto biome = static_cast<Biome>(i);
-        Look a = weather ? KindLook(LocalKind(from, biome)) : Look{};
-        const Look b = weather ? KindLook(LocalKind(to, biome)) : Look{};
+        Look a = weather ? KindLook(here(from, biome)) : Look{};
+        const Look b = weather ? KindLook(here(to, biome)) : Look{};
         a.cover += (b.cover - a.cover) * smooth;
         a.rain += (b.rain - a.rain) * smooth;
         a.snow += (b.snow - a.snow) * smooth;
@@ -277,6 +285,10 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         a.fogDensity += (b.fogDensity - a.fogDensity) * smooth;
         a.fogDistance += (b.fogDistance - a.fogDistance) * smooth;
         a.light += (b.light - a.light) * smooth;
+        a.ground += (b.ground - a.ground) * smooth;
+        a.box += (b.box - a.box) * smooth;
+        a.wind += (b.wind - a.wind) * smooth;
+        a.fall += (b.fall - a.fall) * smooth;
         a.tint = Lerp(a.tint, b.tint, smooth);
         a.whiten += (b.whiten - a.whiten) * smooth;
         const Look place = biomeLighting ? BiomeLook(biome) : Look{};
@@ -287,12 +299,16 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         out.fogDensity += w * a.fogDensity * place.fogDensity;
         out.fogDistance += w * a.fogDistance * place.fogDistance;
         out.light += w * a.light;
+        out.ground += w * a.ground;
+        out.box += w * a.box;
+        out.wind += w * a.wind;
+        out.fall += w * a.fall;
         const Color tint = a.tint * place.tint;
         out.tint = {out.tint.r + w * tint.r, out.tint.g + w * tint.g, out.tint.b + w * tint.b};
         out.whiten += w * std::max(a.whiten, place.whiten);
         out.snowSky += w * place.snowSky;
         // Weather fog colour lies over the biome's.
-        const Air air = weather ? Mix(KindAir(LocalKind(from, biome)), KindAir(LocalKind(to, biome)), smooth) : Air{};
+        const Air air = weather ? Mix(KindAir(here(from, biome)), KindAir(here(to, biome)), smooth) : Air{};
         const Air local = biomeLighting ? BiomeAir(biome) : Air{};
         const float under = local.fogWeight * (1 - air.fogWeight), weight = air.fogWeight + under;
         out.air.clouds += w * air.clouds;

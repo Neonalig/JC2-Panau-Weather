@@ -8,7 +8,7 @@ namespace cheats {
 namespace
 {
 std::atomic<float> pendingHour{-1.0f};
-int lastHour{-2};
+int lastHour{-2}, lastTour{-2};
 Values last;
 
 int Value(const std::filesystem::path& ini, const wchar_t* key, int fallback, int low, int high)
@@ -26,6 +26,7 @@ Values Read(const std::filesystem::path& ini, const std::function<void(const cha
     next.freeze = Value(ini, L"FreezeTime", 0, 0, 1) != 0;
     next.speed = static_cast<float>(Value(ini, L"TimeSpeed", 1, 1, 600));
     const int hour = Value(ini, L"SetTime", -1, -1, 23);
+    const int tour = Value(ini, L"TestTour", 0, 0, 2);
 
     char line[96];
     if (lastHour != -2 && hour != lastHour && hour >= 0)
@@ -35,6 +36,14 @@ Values Read(const std::filesystem::path& ini, const std::function<void(const cha
         log(line);
     }
     lastHour = hour;
+    if (lastTour != -2 && tour != lastTour)
+    {
+        next.tour = tour;
+        constexpr const char* tours[]{"Off", "Quick", "Full"};
+        std::snprintf(line, sizeof(line), "Cheat: Test Tour %s.", tours[tour]);
+        log(line);
+    }
+    lastTour = tour;
     if (next.weather != last.weather)
     {
         std::snprintf(line, sizeof(line), "Cheat: Set Weather to %s.", next.weather < 0 ? "Cycle" :
@@ -56,6 +65,11 @@ Values Read(const std::filesystem::path& ini, const std::function<void(const cha
     }
     last = next;
     return next;
+}
+
+void RequestHour(float hour)
+{
+    pendingHour = hour;
 }
 
 float TakeHour()

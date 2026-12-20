@@ -34,7 +34,9 @@ Odds are relative, at Normal. Fog is three times as likely from 04:00 to 09:00.
 
 ## Cheats
 
-The Cheats group applies when you resume play. Set Time sets the clock once. Set Weather switches at once and holds the weather until Cycle. Freeze Time, Time Speed (1x, 10x, 60x) and Force Biome stay on until turned off.
+The Cheats group applies when you resume play. Set Time sets the clock once. Set Weather switches at once and holds the weather until Cycle. Freeze Time, Time Speed (1x, 10x, 60x) and Force Biome stay on until turned off. Set Weather holds the chosen weather in every biome.
+
+Test Tour (Quick or Full) holds each weather in a forced biome at set hours with the clock frozen, saves a screenshot of each without the HUD to `JC2AssetComposition\Captures\Tour-<date>-<time>` with an `index.csv`, and shows a toast per step. Quick shoots each weather in its own biome at 13:00, 08:00, 19:00 and 00:00 (36 shots, about 4 minutes). Full adds each weather in every other biome at 13:00 (72 shots). Off stops it.
 
 ## Build
 
