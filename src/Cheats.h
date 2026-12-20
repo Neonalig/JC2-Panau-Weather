@@ -15,7 +15,7 @@ struct Values
 using Log = void (*)(const char* line);
 
 /// <summary>Adds the Panau Weather page to the cheat menu. Each change is logged through log.</summary>
-/// <remarks>Needs Asset Composition 0.20.0. Call once.</remarks>
+/// <remarks>Needs Asset Composition 0.21.0. Call once.</remarks>
 bool Register(Log log);
 
 /// <summary>Returns the cheats currently chosen.</summary>
@@ -23,6 +23,10 @@ Values Current();
 
 /// <summary>Returns the tour::Mode index chosen since the last call and clears it, or -1 when there is none.</summary>
 int TakeTour();
+
+/// <summary>Shows a running tour's step on the Test Tour page and locks the cheat menu to it.</summary>
+/// <remarks>Null ends the tour: the page shows the start rows again and the lock is released.</remarks>
+void ShowTour(const char* step);
 
 /// <summary>Sets the clock to an hour on its next tick.</summary>
 void RequestHour(float hour);

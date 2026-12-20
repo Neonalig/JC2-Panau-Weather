@@ -4,6 +4,7 @@
 #include "Weather.h"
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 
 namespace cheats {
@@ -61,6 +62,23 @@ void __cdecl SetHour(void*, float value)
     logLine(line);
 }
 
+SRWLOCK tourLock = SRWLOCK_INIT;
+char tourStep[96]{};
+std::atomic<bool> touring{};
+std::uint32_t tourPage{};
+
+std::int32_t __cdecl Idle(void*) { return touring ? 0 : 1; }
+std::int32_t __cdecl Touring(void*) { return touring ? 1 : 0; }
+
+const char* __cdecl TourStep(void*)
+{
+    thread_local char copy[sizeof(tourStep)];
+    AcquireSRWLockShared(&tourLock);
+    std::memcpy(copy, tourStep, sizeof(copy));
+    ReleaseSRWLockShared(&tourLock);
+    return copy;
+}
+
 void __cdecl StartTour(void* mode)
 {
     constexpr const char* names[]{"Off", "Quick", "Full"};
@@ -97,10 +115,23 @@ bool Register(Log log)
         added = jc2::AddCheat(page, item) && added;
     const auto tour = jc2::AddCheatPage("jc2.panau-weather", "Test Tour", page);
     added = tour && added;
-    const jc2::CheatItemV1 tours[]{
-        {CheatKind::Action, "Start Quick Tour", reinterpret_cast<void*>(1), StartTour},
-        {CheatKind::Action, "Start Full Tour", reinterpret_cast<void*>(2), StartTour},
-        {CheatKind::Action, "Stop Tour", reinterpret_cast<void*>(0), StartTour},
+    tourPage = tour;
+    const auto row = [](jc2::CheatKind kind, const char* label, std::intptr_t mode, std::int32_t(__cdecl* visible)(void*)) {
+        jc2::CheatItemV2 item{};
+        item.kind = kind;
+        item.label = label;
+        item.user = reinterpret_cast<void*>(mode);
+        item.action = kind == jc2::CheatKind::Action ? StartTour : nullptr;
+        item.visible = visible;
+        return item;
+    };
+    auto status = row(CheatKind::Info, "Starting", 0, Touring);
+    status.text = TourStep;
+    const jc2::CheatItemV2 tours[]{
+        row(CheatKind::Action, "Start Quick Tour", 1, Idle),
+        row(CheatKind::Action, "Start Full Tour", 2, Idle),
+        status,
+        row(CheatKind::Action, "Stop Tour", 0, Touring),
     };
     for (const auto& item : tours)
         added = tour && jc2::AddCheat(tour, item) && added;
@@ -115,6 +146,19 @@ Values Current()
 int TakeTour()
 {
     return tourChoice.exchange(-1);
+}
+
+void ShowTour(const char* step)
+{
+    AcquireSRWLockExclusive(&tourLock);
+    strncpy_s(tourStep, step ? step : "", _TRUNCATE);
+    ReleaseSRWLockExclusive(&tourLock);
+    if (touring.exchange(step != nullptr) == (step != nullptr) || !tourPage)
+        return;
+    if (step)
+        jc2::LockCheatPage(tourPage);
+    else
+        jc2::UnlockCheatPage(tourPage);
 }
 
 void RequestHour(float hour)

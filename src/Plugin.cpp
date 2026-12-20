@@ -457,6 +457,9 @@ void BeginTourStep()
         KindName(step.kind), BiomeName(step.biome), step.hour);
     jc2::ShowToast(line, jc2::HudStatusIcon::Info);
     logFile.Write(line);
+    std::snprintf(line, sizeof(line), "Step %zu/%zu: %s, %s, %02d:00", run.step + 1, run.steps.size(),
+        KindName(step.kind), BiomeName(step.biome), step.hour);
+    cheats::ShowTour(line);
 }
 
 void EndTour(const char* reason)
@@ -465,6 +468,7 @@ void EndTour(const char* reason)
         return;
     run.active = false;
     run.capturing = false;
+    cheats::ShowTour(nullptr);
     cheats::RequestHour(run.hour);
     state.from = run.from;
     state.to = run.to;
@@ -1061,6 +1065,6 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     logFile.Begin((root / L"JC2PanauWeather.log").c_str(), jc2::logging::Enabled(ini.c_str(), L"General"));
     logFile.Write("Panau Weather " MOD_VERSION " loaded.");
     logFile.Write(cheats::Register([](const char* line) { logFile.Write(line); }) ? "Cheat menu page added." :
-        "Could not add the cheat menu page. Panau Weather needs Asset Composition 0.20.0 or later.");
+        "Could not add the cheat menu page. Panau Weather needs Asset Composition 0.21.0 or later.");
     jc2::QueueStartup("PanauWeather::Install", [] { return Install(); }, logFile.Enabled() ? logFile.Path() : nullptr);
 }
