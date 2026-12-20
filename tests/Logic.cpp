@@ -106,8 +106,8 @@ void Forced()
         blizzard.fall > KindLook(Kind::Snowfall).fall,
         "forced blizzard is dense, windy snow");
     const Look sand = Combine(Only(Biome::Temperate), Kind::Sandstorm, Kind::Sandstorm, 1, true, true, true);
-    Check(sand.veil.r > sand.veil.b + 0.5f && sand.whiten > 0.5f && sand.ground > 0.5f && sand.fogDistance < 0.2f,
-        "forced sandstorm is orange ground haze");
+    Check(sand.veil.r > sand.veil.b + 0.25f && sand.whiten > 0.5f && sand.ground > 0.5f && sand.fogDistance < 0.2f,
+        "forced sandstorm is tan ground haze");
     Check(Combine(Only(Biome::Temperate), Kind::Sandstorm, Kind::Sandstorm, 1, true, true).tint.b > 0.9f,
         "the cycle keeps sandstorms in the desert");
     const Look rain = KindLook(Kind::Rain);
@@ -200,7 +200,8 @@ void Atmosphere()
     const auto sand = AirOf(Biome::Desert, Kind::Sandstorm);
     Check(sand.cloudCoverage < 0.1f && sand.fogColorWeight >= 0.95f, "sandstorms are dust, not clouds");
     Check(AirOf(Biome::Temperate, Kind::Fog).fogColorWeight >= 0.95f, "fog sets the height fog colour");
-    Check(sand.fogColor[0] > sand.fogColor[2] + 0.3f && sand.haze > 3, "sandstorms are orange and thick");
+    Check(sand.fogColor[0] > sand.fogColor[2] + 0.2f && sand.fogColor[2] > 0.45f && sand.haze > 1.5f &&
+        sand.haze < 3 && sand.fogDensity < 30, "sandstorm dust is pale tan and thinner than fog");
 
     Biomes half;
     half.share[0] = 0.5f;
@@ -333,6 +334,11 @@ void Dust()
     Check(StormFor(sand) == 0 && StormFor(KindLook(Kind::Thunderstorm)) > 0, "sand brings no lightning");
     const Color dust = DropColor(sand);
     Check(dust.r > dust.g && dust.g > dust.b, "sand particles are tan");
+    const Color noon = DropColor(sand, 0.6f);
+    Check(std::fabs(noon.r * 2.4f - kDustPeak) < 0.001f && std::fabs(noon.b / noon.r - dust.b / dust.r) < 0.001f,
+        "bright light keeps sand tan instead of white");
+    const Color snowNoon = DropColor(KindLook(Kind::Snowfall), 0.6f);
+    Check(snowNoon.r > 0.9f, "bright light leaves snow alone");
     for (const Kind kind : {Kind::Rain, Kind::Thunderstorm, Kind::Clear})
     {
         const Color color = DropColor(KindLook(kind));
@@ -353,7 +359,7 @@ void Veils()
     float stock[kRows * 4], out[kRows * 4];
     SkyRow(stock);
     TintColors(stock, out, Combine(Only(Biome::Desert), Kind::Sandstorm, Kind::Sandstorm, 1, true, true, true));
-    Check(out[0] > out[1] && out[1] > out[2] && out[0] > 0.25f, "sandstorm turns the blue sky orange-brown");
+    Check(out[0] > out[1] && out[1] > out[2] && out[0] > 0.25f, "sandstorm turns the blue sky tan");
     TintColors(stock, out, Combine(Only(Biome::Temperate), Kind::Fog, Kind::Fog, 1, true, true, true));
     const float fogHigh = std::max({out[0], out[1], out[2]}), fogLow = std::min({out[0], out[1], out[2]});
     Check(fogHigh - fogLow < 0.1f && fogLow > 0.2f, "fog is grey-white");
@@ -362,7 +368,7 @@ void Veils()
     TintColors(stock, out, Combine(Only(Biome::Temperate), Kind::Cloudy, Kind::Cloudy, 1, true, true, true));
     Check(out[2] > out[0] + 0.15f, "cloudy keeps a blue sky");
     const Look half = Combine(Only(Biome::Desert), Kind::Clear, Kind::Sandstorm, 0.5f, true, true, true);
-    Check(half.veil.b < 0.6f && half.whiten > 0.2f && half.whiten < 0.7f, "dust fades in with its own hue");
+    Check(half.veil.r > half.veil.b + 0.2f && half.whiten > 0.2f && half.whiten < 0.7f, "dust fades in with its own hue");
     const Look snow = Combine(Only(Biome::Snow), Kind::Clear, Kind::Clear, 1, true, true);
     Check(snow.veil.r == 1 && snow.veil.b == 1, "snow whitens to white");
     const Look snowfall = KindLook(Kind::Snowfall);

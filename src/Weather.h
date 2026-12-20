@@ -65,7 +65,7 @@ inline Air KindAir(Kind kind)
     case Kind::Fog: return {0.55f, 2.5f, {0.8f, 0.81f, 0.82f}, 1.0f};
     case Kind::Snowfall: return {0.85f, 1.3f, {0.82f, 0.85f, 0.9f}, 0.6f};
     case Kind::Blizzard: return {1.0f, 2.0f, {0.88f, 0.9f, 0.94f}, 0.8f};
-    case Kind::Sandstorm: return {0.05f, 4.0f, {0.72f, 0.46f, 0.24f}, 1.0f};
+    case Kind::Sandstorm: return {0.05f, 1.6f, {0.82f, 0.7f, 0.54f}, 1.0f};
     default: return {0.2f, 1.0f};
     }
 }
@@ -130,14 +130,14 @@ inline Look KindLook(Kind kind)
     {
     case Kind::Cloudy: return {0.95f, 0, 0, 0.2f, 1.15f, 0.9f, 0.95f, 0, 3, 3, 1, {}, 0.2f};
     case Kind::Overcast: return {1.3f, 0, 0, 0.65f, 1.6f, 0.65f, 0.8f, 0.1f, 3, 3, 1, {}, 0.5f};
-    case Kind::Rain: return {1.45f, 0.85f, 0, 0.3f, 1.8f, 0.5f, 0.8f, 0.25f, 2.3f, 3.5f, 1.2f};
-    case Kind::Thunderstorm: return {1.7f, 1.0f, 0, 0.35f, 2.2f, 0.4f, 0.7f, 0.35f, 1.8f, 7.0f, 1.4f};
+    case Kind::Rain: return {1.45f, 0.85f, 0, 0.3f, 1.8f, 0.5f, 0.8f, 0.25f, 2.0f, 3.5f, 1.2f};
+    case Kind::Thunderstorm: return {1.7f, 1.0f, 0, 0.35f, 2.2f, 0.4f, 0.7f, 0.35f, 1.6f, 7.0f, 1.4f};
     case Kind::Fog: return {0.9f, 0, 0, 0.3f, 4.0f, 0.05f, 0.9f, 1.0f, 3, 3, 1, {}, 0.85f};
     case Kind::Snowfall: return {1.4f, 1.0f, 1, 0.2f, 2.5f, 0.4f, 0.85f, 0.35f, 2.0f, 2.0f, 1.6f, {}, 0.5f};
     case Kind::Blizzard: return {1.7f, 1.0f, 1, 0.3f, 3.5f, 0.12f, 0.75f, 0.8f, 2.0f, 9.0f, 3.5f, {}, 0.7f};
     case Kind::Sandstorm:
-        return {0.7f, 0.85f, 1, 0.1f, 4.5f, 0.08f, 0.75f, 1.0f, 1.5f, 12.0f, 0.2f, {1.0f, 0.85f, 0.7f}, 0.85f, 0,
-                {1.0f, 0.6f, 0.3f}, 1.0f};
+        return {0.7f, 0.85f, 1, 0.1f, 2.0f, 0.1f, 0.8f, 0.6f, 1.5f, 12.0f, 0.2f, {1.0f, 0.93f, 0.82f}, 0.85f, 0,
+                {0.95f, 0.82f, 0.64f}, 1.0f};
     default: return {0.6f, 0, 0, 0, 1, 1, 1};
     }
 }
@@ -346,16 +346,24 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
 /// <summary>Stock precipitation colour (0xA5402A): red, green and blue multipliers of the scene light.</summary>
 constexpr Color kStockDrops{0.654f, 0.572f, 0.921f};
 /// <summary>Precipitation colour of blowing sand.</summary>
-constexpr Color kDustDrops{0.95f, 0.66f, 0.36f};
+constexpr Color kDustDrops{0.8f, 0.56f, 0.3f};
+/// <summary>Brightest channel blowing sand is drawn with, after the scene light.</summary>
+constexpr float kDustPeak = 0.75f;
 /// <summary>Precipitation colour of snowflakes.</summary>
 constexpr Color kSnowDrops{0.92f, 0.94f, 0.98f};
 
 /// <summary>Returns the colour the game draws rain and snow particles with for a look.</summary>
-/// <remarks>The game draws rain and snow in one colour. Snow takes over from a snow share of 0.5 to 0.8.</remarks>
-inline Color DropColor(const Look& look)
+/// <param name="light">The weather light value (weather +0x83C). The game multiplies the colour by four times it.</param>
+/// <remarks>The game draws rain and snow in one colour. Snow takes over from a snow share of 0.5 to 0.8. Sand is
+/// scaled down in bright light so its brightest channel stays at kDustPeak and keeps its hue.</remarks>
+inline Color DropColor(const Look& look, float light = 0.25f)
 {
     const float snow = std::clamp((look.snow - 0.5f) / 0.3f, 0.0f, 1.0f) * (look.rain > 0 ? 1.0f : 0.0f);
-    return Lerp(Lerp(kStockDrops, kSnowDrops, snow), kDustDrops, std::clamp(look.dust, 0.0f, 1.0f));
+    const float dust = std::clamp(look.dust, 0.0f, 1.0f);
+    const Color color = Lerp(Lerp(kStockDrops, kSnowDrops, snow), kDustDrops, dust);
+    const float peak = std::max({color.r, color.g, color.b}) * std::max(0.0f, light) * 4.0f;
+    const float scale = peak > kDustPeak ? kDustPeak / peak : 1.0f;
+    return Lerp(color, color * Color{scale, scale, scale}, dust);
 }
 
 /// <summary>Returns the precipitation storm value, which lets the game draw lightning.</summary>

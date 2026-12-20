@@ -47,7 +47,8 @@ constexpr int ColorTables = 4;
 // +0x48, storm at +0x4C, snow share at +0x50. The update (0xA444D0) draws intensity x 1,000 of them, each one snow
 // with the odds of the snow share. The weather update keeps intensity, storm and snow share when the byte at +0x5D
 // is set. Rain sound follows intensity x (1 - snow share) (0xA40080).
-constexpr DWORD WeatherFog = 0xE4, WeatherPrecipitation = 0x204, WeatherCover = 0x85C, WeatherTransition = 0x876;
+constexpr DWORD WeatherFog = 0xE4, WeatherPrecipitation = 0x204, WeatherLight = 0x83C, WeatherCover = 0x85C,
+    WeatherTransition = 0x876;
 constexpr DWORD PrecipitationBox = 0x44, PrecipitationIntensity = 0x48, PrecipitationStorm = 0x4C;
 constexpr DWORD PrecipitationSnow = 0x50, PrecipitationOverride = 0x5D;
 // Particle store: camera position at +4 from the last update, capacity at +0x40, live count at +0x54, particles at
@@ -192,6 +193,11 @@ struct TourRun
     // Scene and output capture results, -1 while pending. hdr is true when the output capture also writes HDR.
     std::atomic<int> result{-1}, outputResult{-1};
     bool hdr{};
+    // Hour, weather cycle and surroundings when the tour started, restored when it ends.
+    float hour{};
+    Kind from{}, to{};
+    float progress{}, remaining{}, cityShare{};
+    Biomes biomes;
 } run;
 
 const tour::Step* TourStep()
@@ -459,13 +465,26 @@ void EndTour(const char* reason)
         return;
     run.active = false;
     run.capturing = false;
-    state.forced = -2;
+    cheats::RequestHour(run.hour);
+    state.from = run.from;
+    state.to = run.to;
+    state.progress = run.progress;
+    state.remaining = run.remaining;
+    state.biomes = state.target = run.biomes;
+    state.cityShare = run.cityShare;
+    state.nextSurvey = 0;
+    state.snap = true;
+    // A Set Weather choice snaps back on the next update; the cycle resumes where it was.
+    state.forced = cheats::Current().weather >= 0 ? -2 : -1;
     if (run.table)
         std::fclose(run.table);
     run.table = nullptr;
     char line[512];
     std::snprintf(line, sizeof(line), "Test Tour %s after %zu of %zu steps: %d shots saved, %d failed, in %s.", reason,
         run.step, run.steps.size(), run.saved, run.failed, run.folder.string().c_str());
+    logFile.Write(line);
+    std::snprintf(line, sizeof(line), "Test Tour restored %05.2f h, %s towards %s at %.0f%%, %s surroundings.", run.hour,
+        KindName(run.from), KindName(run.to), run.progress * 100.0f, BiomeName(run.biomes.Dominant()));
     logFile.Write(line);
     const auto relative = (std::filesystem::path(L"JC2AssetComposition") / L"Captures" / run.folder.filename()).string();
     std::snprintf(line, sizeof(line), "Tour %s: %d Shots in %s", reason, run.saved, relative.c_str());
@@ -566,7 +585,6 @@ void WriteTourManifest(tour::Mode mode, const std::tm& started)
 
 void StartTour(tour::Mode mode)
 {
-    EndTour("Stopped");
     run.steps = tour::Steps(mode);
     if (run.steps.empty())
         return;
@@ -585,6 +603,13 @@ void StartTour(tour::Mode mode)
         return;
     }
     WriteTourManifest(mode, local);
+    run.hour = Hour();
+    run.from = state.from;
+    run.to = state.to;
+    run.progress = state.progress;
+    run.remaining = state.remaining;
+    run.biomes = state.biomes;
+    run.cityShare = state.cityShare;
     std::fputs("step,file,output file,hdr file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,"
         "fall,veil,fog end,fog density,fog height,fog range,go fog,go clouds,go haze,go fog height\n", run.table);
     run.active = true;
@@ -725,6 +750,11 @@ void Update(BYTE* environment)
         const auto mode = static_cast<tour::Mode>(request);
         if (mode == tour::Mode::Off)
             EndTour("Cancelled");
+        else if (run.active)
+        {
+            logFile.Write("Test Tour already running. Stop it before starting another.");
+            jc2::ShowToast("Tour Running: Stop Tour First", jc2::HudStatusIcon::Warning);
+        }
         else
             StartTour(mode);
     }
@@ -819,13 +849,15 @@ void Update(BYTE* environment)
         Field<float>(precipitation, PrecipitationStorm) = weather::StormFor(a);
         Field<float>(precipitation, PrecipitationSnow) = a.snow;
         Field<float>(precipitation, PrecipitationBox) = std::clamp(a.box, 1.0f, StockBox);
-        drops = {a.wind, -15.0f * a.fall, a.wind / 4.0f, -a.fall, weather::DropColor(a)};
+        const float light = Field<float>(weatherObject, WeatherLight);
+        drops = {a.wind, -15.0f * a.fall, a.wind / 4.0f, -a.fall, weather::DropColor(a, light)};
         if ((a.dust > 0.5f) != dusty)
         {
             dusty = a.dust > 0.5f;
             char line[160];
-            std::snprintf(line, sizeof(line), dusty ? "Sand particles on: colour %.2f %.2f %.2f, wind %.1f m/s, fall "
-                "%.1f m/s." : "Sand particles off.", drops.color.r, drops.color.g, drops.color.b, a.wind, a.fall);
+            std::snprintf(line, sizeof(line), dusty ? "Sand particles on: colour %.2f %.2f %.2f at light %.2f, wind "
+                "%.1f m/s, fall %.1f m/s." : "Sand particles off.", drops.color.r, drops.color.g, drops.color.b, light,
+                a.wind, a.fall);
             logFile.Write(line);
         }
         state.overriding = true;
