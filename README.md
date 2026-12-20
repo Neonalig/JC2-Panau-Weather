@@ -1,0 +1,37 @@
+# Panau Weather
+
+![Panau Weather](artwork/cover.png)
+
+[Installation and testing](INSTALL.md)
+
+Varied weather that follows the biome, as in JC3 and JC4. Snow falls in the northern mountains, sandstorms blow and the air shimmers in the desert, thunderstorms roll over the jungle and fog settles in the morning. Fog, haze and sky colour follow the surroundings, and nights last long enough to play in.
+
+The mod drives the game's own cloud cover, precipitation, sky gradients and fog. No game file is replaced.
+
+## Settings
+
+| Setting | Effect |
+| --- | --- |
+| Weather Cycle | Varied (default) or Vanilla. Varied picks clear, cloudy, overcast, rain, thunderstorm, fog, snowfall, blizzard or sandstorm by the biome's odds. |
+| Bad Weather | Rare, Normal (default) or Often. Scales the odds of everything but clear and cloudy. |
+| Weather Length | 5, 10 (default) or 20 minutes on average. Changes fade over 1-3 minutes. |
+| Biome Lighting | Enabled (default) or Vanilla. Snow: thick white haze. Desert: warm haze. Jungle: humid haze. Panau City: smog. |
+| Heat Shimmer | Off, Subtle (default) or Strong. Distant desert air ripples from 09:00 to 18:00 under a clear sky. |
+| Day Length | Real minutes from 06:00 to 18:00. Vanilla (about 42), 20, 30 (default), 45 or 60. |
+| Night Length | Real minutes from 18:00 to 06:00. Vanilla (about 8), 10, 15 (default), 20 or 30. |
+
+Rain falls as snow in the snow biome, thunderstorms there are blizzards, and storms in the desert are sandstorms. Thunderstorms bring the game's lightning. A mission or cutscene that sets the weather keeps it for 10 minutes. Any other change to the cloud cover, such as loading a save, keeps it for 20 s before the cycle fades back in.
+
+| Biome | Clear | Cloudy | Overcast | Rain | Storm | Fog | Snowfall | Blizzard | Sandstorm |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Temperate | 32 | 24 | 14 | 14 | 6 | 10 | | | |
+| Jungle | 24 | 22 | 12 | 22 | 12 | 8 | | | |
+| Desert | 44 | 22 | 8 | 3 | | 4 | | | 19 |
+| Snow | 20 | 18 | 12 | | | 8 | 30 | 12 | |
+| City | 32 | 26 | 16 | 14 | 6 | 6 | | | |
+
+Odds are relative, at Normal. Fog is three times as likely from 04:00 to 09:00.
+
+## Build
+
+From the JC2 workspace, run `& './Vortex Extension/build-fomods.ps1' -Project 'Panau Weather'`. Packages go in `releases/`.

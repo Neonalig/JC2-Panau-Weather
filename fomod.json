@@ -1,0 +1,20 @@
+{
+  "requires": {
+    "JC2 Asset Composition": ">=0.16.0"
+  },
+  "category": "Visuals and Graphics",
+  "description": "Varied, biome aware weather with snowfall, fog, thunderstorms and sandstorms, biome and weather lighting, desert heat shimmer, and adjustable day and night length. Requires JC2 Asset Composition 0.16.0 or later.",
+  "build": {
+    "kind": "cmake"
+  },
+  "cover": {
+    "source": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/8190/ss_be8de58345df00c6354540652e1a2f2ab3882f33.1920x1080.jpg?t=1796387795",
+    "sha256": "FFC1737005BEA584AAA54A350C321D9E4870FCE7276F9611F5EE5381B27E08D6",
+    "options": {
+      "Top": "PANAU",
+      "Bottom": "WEATHER",
+      "Caption": "Rain, snow, fog and longer nights",
+      "X": 120
+    }
+  }
+}

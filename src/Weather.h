@@ -1,0 +1,295 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
+namespace weather {
+
+/// <summary>Surroundings that set the weather odds and the lighting.</summary>
+enum class Biome { Temperate, Jungle, Desert, Snow, City, Count };
+
+/// <summary>Weather types the cycle picks from.</summary>
+enum class Kind { Clear, Cloudy, Overcast, Rain, Thunderstorm, Fog, Snowfall, Blizzard, Sandstorm, Count };
+
+constexpr int kBiomes = static_cast<int>(Biome::Count);
+constexpr int kKinds = static_cast<int>(Kind::Count);
+
+inline const char* BiomeName(Biome biome)
+{
+    constexpr const char* names[]{"Temperate", "Jungle", "Desert", "Snow", "City"};
+    return names[static_cast<int>(biome)];
+}
+
+inline const char* KindName(Kind kind)
+{
+    constexpr const char* names[]{"Clear", "Cloudy", "Overcast", "Rain", "Thunderstorm", "Fog", "Snowfall", "Blizzard",
+                                  "Sandstorm"};
+    return names[static_cast<int>(kind)];
+}
+
+struct Color
+{
+    float r{1}, g{1}, b{1};
+};
+
+inline Color Lerp(Color a, Color b, float t)
+{
+    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+inline Color operator*(Color a, Color b)
+{
+    return {a.r * b.r, a.g * b.g, a.b * b.b};
+}
+
+/// <summary>What one weather or biome does to the sky, precipitation, fog and light.</summary>
+/// <remarks>
+/// cover is the game's cloud amount, 1 for the stock sky. rain is the precipitation intensity, 0 to 1, and snow the
+/// share of it falling as snow. gloom moves clear-sky colours and fog towards the game's rain set, 0 to 1. fogDensity
+/// and fogDistance multiply the game's fog density and fog distance. light multiplies the sun light. tint multiplies
+/// fog and cloud colours. whiten moves them towards white, 0 to 1. snowSky moves clear-sky colours and fog towards
+/// the game's snow set, 0 to 1.
+/// </remarks>
+struct Look
+{
+    float cover{1}, rain{}, snow{}, gloom{}, fogDensity{1}, fogDistance{1}, light{1};
+    Color tint{};
+    float whiten{}, snowSky{};
+};
+
+/// <summary>Returns the look of a weather type.</summary>
+/// <remarks>Rain at 0.9 or above lets the game draw lightning.</remarks>
+inline Look KindLook(Kind kind)
+{
+    switch (kind)
+    {
+    case Kind::Cloudy: return {0.95f, 0, 0, 0.15f, 1.15f, 0.9f, 0.9f};
+    case Kind::Overcast: return {1.3f, 0, 0, 0.55f, 1.6f, 0.65f, 0.72f};
+    case Kind::Rain: return {1.45f, 0.55f, 0, 0.7f, 1.8f, 0.55f, 0.62f};
+    case Kind::Thunderstorm: return {1.7f, 1.0f, 0, 0.9f, 2.2f, 0.45f, 0.5f};
+    case Kind::Fog: return {0.9f, 0, 0, 0.35f, 4.0f, 0.18f, 0.82f, {}, 0.35f};
+    case Kind::Snowfall: return {1.4f, 0.55f, 1, 0.5f, 2.5f, 0.45f, 0.75f, {}, 0.4f};
+    case Kind::Blizzard: return {1.7f, 1.0f, 1, 0.7f, 3.5f, 0.2f, 0.6f, {}, 0.6f};
+    case Kind::Sandstorm: return {0.8f, 0, 0, 0.2f, 4.0f, 0.18f, 0.7f, {1.0f, 0.74f, 0.48f}};
+    default: return {0.6f, 0, 0, 0, 1, 1, 1};
+    }
+}
+
+/// <summary>Returns the lighting a biome adds in any weather.</summary>
+/// <remarks>Snow thickens the fog and whitens the distance. Desert warms and hazes it. Jungle and city add a light
+/// humid or smoggy haze.</remarks>
+inline Look BiomeLook(Biome biome)
+{
+    switch (biome)
+    {
+    case Biome::Jungle: return {1, 0, 0, 0, 1.35f, 0.85f, 1, {0.93f, 1.0f, 0.96f}};
+    case Biome::Desert: return {1, 0, 0, 0, 1.5f, 0.8f, 1, {1.1f, 0.97f, 0.8f}};
+    case Biome::Snow: return {1, 0, 0, 0, 2.2f, 0.55f, 1, {}, 0.5f, 0.6f};
+    case Biome::City: return {1, 0, 0, 0, 1.3f, 0.85f, 1, {1.04f, 1.0f, 0.92f}};
+    default: return {};
+    }
+}
+
+/// <summary>Returns the weather type that stands in for a kind inside a biome.</summary>
+/// <remarks>Rain falls as snow in the snow biome, storms there are blizzards, and storms in the desert are
+/// sandstorms.</remarks>
+inline Kind LocalKind(Kind kind, Biome biome)
+{
+    if (biome == Biome::Snow)
+    {
+        switch (kind)
+        {
+        case Kind::Rain: return Kind::Snowfall;
+        case Kind::Thunderstorm: return Kind::Blizzard;
+        case Kind::Sandstorm: return Kind::Overcast;
+        default: return kind;
+        }
+    }
+    if (biome == Biome::Desert)
+    {
+        switch (kind)
+        {
+        case Kind::Thunderstorm:
+        case Kind::Blizzard: return Kind::Sandstorm;
+        case Kind::Snowfall: return Kind::Overcast;
+        default: return kind;
+        }
+    }
+    switch (kind)
+    {
+    case Kind::Snowfall: return Kind::Rain;
+    case Kind::Blizzard: return Kind::Thunderstorm;
+    case Kind::Sandstorm: return Kind::Overcast;
+    default: return kind;
+    }
+}
+
+/// <summary>Relative odds of each weather type in a biome, in Kind order.</summary>
+inline const float* KindOdds(Biome biome)
+{
+    static constexpr float odds[kBiomes][kKinds]{
+        {32, 24, 14, 14, 6, 10, 0, 0, 0},
+        {24, 22, 12, 22, 12, 8, 0, 0, 0},
+        {44, 22, 8, 3, 0, 4, 0, 0, 19},
+        {20, 18, 12, 0, 0, 8, 30, 12, 0},
+        {32, 26, 16, 14, 6, 6, 0, 0, 0},
+    };
+    return odds[static_cast<int>(biome)];
+}
+
+/// <summary>True for weather types that Bad Weather scales.</summary>
+inline bool IsBad(Kind kind)
+{
+    return kind != Kind::Clear && kind != Kind::Cloudy;
+}
+
+/// <summary>Picks the next weather type.</summary>
+/// <param name="badWeather">Multiplier on the odds of every type but Clear and Cloudy.</param>
+/// <param name="hour">Hour of day. Fog is likelier from 04:00 to 09:00 and rarer in the afternoon.</param>
+/// <param name="previous">Current type, made half as likely so the weather varies.</param>
+/// <param name="roll">Uniform random number from 0 to 1.</param>
+inline Kind PickKind(Biome biome, float badWeather, float hour, Kind previous, float roll)
+{
+    const float* odds = KindOdds(biome);
+    float weights[kKinds]{}, total{};
+    for (int i = 0; i < kKinds; ++i)
+    {
+        const auto kind = static_cast<Kind>(i);
+        float weight = odds[i] * (IsBad(kind) ? badWeather : 1.0f);
+        if (kind == Kind::Fog)
+            weight *= hour >= 4 && hour < 9 ? 3.0f : hour >= 12 && hour < 18 ? 0.4f : 1.0f;
+        if (kind == previous)
+            weight *= 0.5f;
+        weights[i] = weight;
+        total += weight;
+    }
+    float pick = std::clamp(roll, 0.0f, 0.999999f) * total;
+    for (int i = 0; i < kKinds; ++i)
+    {
+        if (pick < weights[i])
+            return static_cast<Kind>(i);
+        pick -= weights[i];
+    }
+    return Kind::Clear;
+}
+
+/// <summary>Share of each biome around the camera. Shares sum to 1.</summary>
+struct Biomes
+{
+    float share[kBiomes]{1};
+
+    Biome Dominant() const
+    {
+        return static_cast<Biome>(std::max_element(std::begin(share), std::end(share)) - std::begin(share));
+    }
+};
+
+/// <summary>Moves biome shares towards a target at a rate in shares per second.</summary>
+inline Biomes Approach(const Biomes& current, const Biomes& target, float seconds, float rate)
+{
+    Biomes next;
+    const float step = std::clamp(seconds * rate, 0.0f, 1.0f);
+    for (int i = 0; i < kBiomes; ++i)
+        next.share[i] = current.share[i] + (target.share[i] - current.share[i]) * step;
+    return next;
+}
+
+/// <summary>Combined look of a weather blend across the biomes around the camera.</summary>
+/// <param name="from">Weather fading out.</param>
+/// <param name="to">Weather fading in.</param>
+/// <param name="progress">Transition progress, 0 to 1.</param>
+/// <param name="weather">False leaves the weather neutral, for the stock cycle or a scripted hold.</param>
+/// <param name="biomeLighting">False leaves the biome lighting neutral.</param>
+inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bool weather, bool biomeLighting)
+{
+    const float t = std::clamp(progress, 0.0f, 1.0f);
+    const float smooth = t * t * (3 - 2 * t);
+    Look out{0, 0, 0, 0, 0, 0, 0, {0, 0, 0}};
+    float snowRain{};
+    for (int i = 0; i < kBiomes; ++i)
+    {
+        const float w = biomes.share[i];
+        if (w <= 0)
+            continue;
+        const auto biome = static_cast<Biome>(i);
+        Look a = weather ? KindLook(LocalKind(from, biome)) : Look{};
+        const Look b = weather ? KindLook(LocalKind(to, biome)) : Look{};
+        a.cover += (b.cover - a.cover) * smooth;
+        a.rain += (b.rain - a.rain) * smooth;
+        a.snow += (b.snow - a.snow) * smooth;
+        a.gloom += (b.gloom - a.gloom) * smooth;
+        a.fogDensity += (b.fogDensity - a.fogDensity) * smooth;
+        a.fogDistance += (b.fogDistance - a.fogDistance) * smooth;
+        a.light += (b.light - a.light) * smooth;
+        a.tint = Lerp(a.tint, b.tint, smooth);
+        a.whiten += (b.whiten - a.whiten) * smooth;
+        const Look place = biomeLighting ? BiomeLook(biome) : Look{};
+        out.cover += w * a.cover;
+        out.rain += w * a.rain;
+        snowRain += w * a.rain * a.snow;
+        out.gloom += w * a.gloom;
+        out.fogDensity += w * a.fogDensity * place.fogDensity;
+        out.fogDistance += w * a.fogDistance * place.fogDistance;
+        out.light += w * a.light;
+        const Color tint = a.tint * place.tint;
+        out.tint = {out.tint.r + w * tint.r, out.tint.g + w * tint.g, out.tint.b + w * tint.b};
+        out.whiten += w * std::max(a.whiten, place.whiten);
+        out.snowSky += w * place.snowSky;
+    }
+    out.snow = out.rain > 1e-4f ? std::clamp(snowRain / out.rain, 0.0f, 1.0f) : 0.0f;
+    return out;
+}
+
+/// <summary>Game hours per real second in each band of the stock clock, at time scale 1.</summary>
+/// <remarks>
+/// The stock tick (0x8A6B90) runs 21:00-03:00 at night, 03:00-06:00 and 18:00-21:00 at twilight, 06:00-07:00 and
+/// 17:00-18:00 at golden, 10:30-13:30 at noon and the rest of the day at day speed. A stock day takes 41.6 minutes
+/// from 06:00 to 18:00 and a night 8 minutes.
+/// </remarks>
+struct ClockRates
+{
+    float night{0.0208333f}, twilight{0.03125f}, golden{0.0052083f}, day{0.0104167f}, noon{0.0020833f};
+};
+
+/// <summary>Returns the clock band rate for an hour, matching the stock tick's comparisons.</summary>
+inline float BandRate(const ClockRates& rates, float hour)
+{
+    if (hour < 3 || hour > 21)
+        return rates.night;
+    if (hour < 6 || hour > 18)
+        return rates.twilight;
+    if (hour < 7 || hour > 17)
+        return rates.golden;
+    if (hour > 10.5f && hour < 13.5f)
+        return rates.noon;
+    return rates.day;
+}
+
+/// <summary>Returns clock rates for a day (06:00-18:00) and a night (18:00-06:00) length in real minutes.</summary>
+/// <remarks>0 keeps the stock rates for that half. Golden hours run at two thirds speed so dawn and dusk
+/// linger.</remarks>
+inline ClockRates RatesFor(int dayMinutes, int nightMinutes)
+{
+    ClockRates rates;
+    if (dayMinutes > 0)
+    {
+        // Twelve day hours: two golden hours at 1.5 units each and ten at 1 unit.
+        const float unit = dayMinutes * 60.0f / 13.0f;
+        rates.golden = 1.0f / (1.5f * unit);
+        rates.day = rates.noon = 1.0f / unit;
+    }
+    if (nightMinutes > 0)
+        rates.night = rates.twilight = 12.0f / (nightMinutes * 60.0f);
+    return rates;
+}
+
+/// <summary>Real seconds a clock takes to run from one hour to another, stepping in minutes.</summary>
+inline float SecondsBetween(const ClockRates& rates, float from, float to)
+{
+    float seconds{};
+    for (float hour = from; hour < to; hour += 1.0f / 60.0f)
+        seconds += (1.0f / 60.0f) / BandRate(rates, hour + 1.0f / 120.0f);
+    return seconds;
+}
+}
