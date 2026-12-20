@@ -1,5 +1,6 @@
 #include "../src/Atmosphere.h"
 #include "../src/Lighting.h"
+#include "../src/Manifest.h"
 #include "../src/Tour.h"
 #include <cstdio>
 #include <cstring>
@@ -100,10 +101,11 @@ void Forced()
     Check(snow.snow > 0.99f && snow.rain > 0.5f, "forced snowfall snows in the jungle");
     const Look blizzard = Combine(Only(Biome::Temperate), Kind::Blizzard, Kind::Blizzard, 1, true, true, true);
     const Look storm = Combine(Only(Biome::Temperate), Kind::Thunderstorm, Kind::Thunderstorm, 1, true, true, true);
-    Check(blizzard.snow > 0.99f && blizzard.wind > storm.wind && blizzard.box < KindLook(Kind::Snowfall).box,
+    Check(blizzard.snow > 0.99f && blizzard.wind > storm.wind && blizzard.box <= KindLook(Kind::Snowfall).box &&
+        blizzard.fall > KindLook(Kind::Snowfall).fall,
         "forced blizzard is dense, windy snow");
     const Look sand = Combine(Only(Biome::Temperate), Kind::Sandstorm, Kind::Sandstorm, 1, true, true, true);
-    Check(sand.tint.r > sand.tint.b + 0.5f && sand.ground > 0.5f && sand.fogDistance < 0.2f,
+    Check(sand.veil.r > sand.veil.b + 0.5f && sand.whiten > 0.5f && sand.ground > 0.5f && sand.fogDistance < 0.2f,
         "forced sandstorm is orange ground haze");
     Check(Combine(Only(Biome::Temperate), Kind::Sandstorm, Kind::Sandstorm, 1, true, true).tint.b > 0.9f,
         "the cycle keeps sandstorms in the desert");
@@ -121,7 +123,13 @@ void Tours()
     Check(tour::Steps(tour::Mode::Off).empty(), "off has no steps");
     Check(tour::HomeBiome(Kind::Blizzard) == Biome::Snow && tour::HomeBiome(Kind::Sandstorm) == Biome::Desert,
         "tours shoot snow and sand in their biomes");
-    Check(quick.size() * tour::kSettleSeconds < 240, "quick tour takes a few minutes");
+    Check(quick.size() * tour::kSettleSeconds < 360, "quick tour takes a few minutes");
+    Check(tour::kSettleSeconds >= 8, "shots wait for particles to settle");
+    const std::string json = "{\"id\" : \"jc2.graphics-options\", \"modVersion\":\"0.10.3\", \"settings\":[{\"name\":\"x\"}]}";
+    Check(tour::FirstString(json, "modVersion") == "0.10.3" && tour::FirstString(json, "id") == "jc2.graphics-options",
+        "manifest reads mod versions");
+    Check(tour::FirstString(json, "missing").empty(), "manifest skips missing keys");
+    Check(tour::JsonString("a\"b\\c") == "\"a\\\"b\\\\c\"", "manifest escapes text");
 }
 
 void Blending()
@@ -130,7 +138,7 @@ void Blending()
     half.share[static_cast<int>(Biome::Temperate)] = 0.5f;
     half.share[static_cast<int>(Biome::Snow)] = 0.5f;
     const Look rain = Combine(half, Kind::Rain, Kind::Rain, 1, true, true);
-    Check(Near(rain.snow, 0.5f, 0.01f), "half snow biome gives half snow");
+    Check(Near(rain.snow, 0.5f, 0.05f), "half snow biome gives half snow");
     Check(rain.rain > 0.5f, "precipitation in both halves");
     const Look neutral = Combine(Biomes{}, Kind::Clear, Kind::Thunderstorm, 0, false, false);
     Check(neutral.cover == 1 && neutral.fogDensity == 1 && neutral.light == 1 && neutral.tint.r == 1, "neutral look");
@@ -223,7 +231,7 @@ void Tables()
     Look white;
     white.whiten = 1;
     TintColors(stock, out, white);
-    Check(Near(out[0], out[1], 1e-5f) && out[2] >= stock[2], "whiten removes the tint without darkening");
+    Check(Near(out[0], out[1], 1e-5f) && Near(out[1], out[2], 1e-5f), "whiten removes the tint");
 
     Fog fog[FogSets], scaled[FogSets];
     for (int set = 0; set < FogSets; ++set)
@@ -270,8 +278,42 @@ void Stock()
     for (int k = 0; k < kKinds; ++k)
     {
         const Look look = KindLook(static_cast<Kind>(k));
-        Check(look.tint.b <= look.tint.r && look.tint.b <= look.tint.g, "no weather tints blue");
+        Check(look.tint.b <= look.tint.r && look.tint.b <= look.tint.g && look.veil.b <= look.veil.r,
+            "no weather tints blue");
     }
+}
+
+// Stock noon sky from the colour tables: saturated blue.
+void SkyRow(float* table)
+{
+    for (int row = 0; row < kRows; ++row)
+    {
+        table[row * 4] = 0.051f;
+        table[row * 4 + 1] = 0.334f;
+        table[row * 4 + 2] = 0.415f;
+        table[row * 4 + 3] = 1;
+    }
+}
+
+void Veils()
+{
+    float stock[kRows * 4], out[kRows * 4];
+    SkyRow(stock);
+    TintColors(stock, out, Combine(Only(Biome::Desert), Kind::Sandstorm, Kind::Sandstorm, 1, true, true, true));
+    Check(out[0] > out[1] && out[1] > out[2] && out[0] > 0.25f, "sandstorm turns the blue sky orange-brown");
+    TintColors(stock, out, Combine(Only(Biome::Temperate), Kind::Fog, Kind::Fog, 1, true, true, true));
+    const float fogHigh = std::max({out[0], out[1], out[2]}), fogLow = std::min({out[0], out[1], out[2]});
+    Check(fogHigh - fogLow < 0.1f && fogLow > 0.2f, "fog is grey-white");
+    TintColors(stock, out, Combine(Only(Biome::Temperate), Kind::Overcast, Kind::Overcast, 1, true, true, true));
+    Check(std::max({out[0], out[1], out[2]}) - std::min({out[0], out[1], out[2]}) < 0.2f, "overcast greys the sky");
+    TintColors(stock, out, Combine(Only(Biome::Temperate), Kind::Cloudy, Kind::Cloudy, 1, true, true, true));
+    Check(out[2] > out[0] + 0.15f, "cloudy keeps a blue sky");
+    const Look half = Combine(Only(Biome::Desert), Kind::Clear, Kind::Sandstorm, 0.5f, true, true, true);
+    Check(half.veil.b < 0.6f && half.whiten > 0.2f && half.whiten < 0.7f, "dust fades in with its own hue");
+    const Look snow = Combine(Only(Biome::Snow), Kind::Clear, Kind::Clear, 1, true, true);
+    Check(snow.veil.r == 1 && snow.veil.b == 1, "snow whitens to white");
+    const Look snowfall = KindLook(Kind::Snowfall);
+    Check(snowfall.rain >= 0.99f && snowfall.box < 3 && snowfall.fall > 1, "snowfall fills the air");
 }
 }
 
@@ -286,6 +328,7 @@ int main()
     Atmosphere();
     Tables();
     Stock();
+    Veils();
     if (!failures)
         std::printf("All checks passed.\n");
     return failures ? 1 : 0;

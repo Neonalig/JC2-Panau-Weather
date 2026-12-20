@@ -10,6 +10,7 @@
 #include "JC2Startup.h"
 #include "Lighting.h"
 #include "JC2Window.h"
+#include "Manifest.h"
 #include "Shimmer.h"
 #include "Tour.h"
 #include "Weather.h"
@@ -19,7 +20,9 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <random>
+#include <sstream>
 #include <vector>
 
 namespace
@@ -326,6 +329,11 @@ void TakeStockTables(BYTE* environment, BYTE* weatherObject)
             c[snow + 1], c[snow + 2]);
         logFile.Write(line);
     }
+    const float* sky = state.stockColors[0];
+    std::snprintf(line, sizeof(line), "Stock colour table 0 clear sky at 08:00 %.3f %.3f %.3f, 19:00 %.3f %.3f %.3f, "
+        "00:00 %.3f %.3f %.3f.", sky[8 * 4], sky[8 * 4 + 1], sky[8 * 4 + 2], sky[19 * 4], sky[19 * 4 + 1],
+        sky[19 * 4 + 2], sky[0], sky[1], sky[2]);
+    logFile.Write(line);
 }
 
 void WriteTables(BYTE* environment, BYTE* weatherObject, const Look& look)
@@ -452,6 +460,97 @@ void EndTour(const char* reason)
         jc2::HudStatusIcon::Success);
 }
 
+std::string Utf8(const std::wstring& text)
+{
+    if (text.empty())
+        return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0, nullptr,
+        nullptr);
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+/// Returns the file version of the game executable, such as 1.0.0.2.
+std::string GameVersion()
+{
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    DWORD handle{};
+    const DWORD size = GetFileVersionInfoSizeW(exe, &handle);
+    std::vector<BYTE> data(size);
+    VS_FIXEDFILEINFO* info{};
+    UINT length{};
+    if (!size || !GetFileVersionInfoW(exe, 0, size, data.data()) ||
+        !VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &length) || !info)
+        return "unknown";
+    char text[48];
+    std::snprintf(text, sizeof(text), "%lu.%lu.%lu.%lu", HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS),
+        HIWORD(info->dwFileVersionLS), LOWORD(info->dwFileVersionLS));
+    return text;
+}
+
+/// Returns every key of a settings file as JSON members named "Section/Key".
+std::string SettingsJson(const std::filesystem::path& file)
+{
+    std::string out;
+    std::vector<wchar_t> sections(4096), keys(16384);
+    const DWORD sectionLength = GetPrivateProfileSectionNamesW(sections.data(), static_cast<DWORD>(sections.size()),
+        file.c_str());
+    for (const wchar_t* section = sections.data(); section < sections.data() + sectionLength && *section;
+         section += wcslen(section) + 1)
+    {
+        const DWORD keyLength = GetPrivateProfileSectionW(section, keys.data(), static_cast<DWORD>(keys.size()),
+            file.c_str());
+        for (const wchar_t* pair = keys.data(); pair < keys.data() + keyLength && *pair; pair += wcslen(pair) + 1)
+        {
+            const std::wstring entry = pair;
+            const auto equals = entry.find(L'=');
+            if (equals == std::wstring::npos)
+                continue;
+            out += (out.empty() ? "" : ", ") + tour::JsonString(Utf8(section) + "/" + Utf8(entry.substr(0, equals))) +
+                ": " + tour::JsonString(Utf8(entry.substr(equals + 1)));
+        }
+    }
+    return "{" + out + "}";
+}
+
+/// Writes tour.json: the game and mod versions and the settings of Panau Weather, Graphics Options and Asset
+/// Composition, so captures can be compared across builds.
+void WriteTourManifest(tour::Mode mode, const std::tm& started)
+{
+    char when[32];
+    std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &started);
+    std::string mods;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(gameRoot / L"JC2AssetComposition" / L"mods", error))
+    {
+        const auto name = entry.path().filename().wstring();
+        constexpr std::wstring_view suffix = L".jc2settings.json";
+        if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+            continue;
+        std::ifstream file(entry.path(), std::ios::binary);
+        std::stringstream text;
+        text << file.rdbuf();
+        const std::string json = text.str();
+        mods += std::string(mods.empty() ? "" : ",") + "\n    {\"id\": " + tour::JsonString(tour::FirstString(json, "id")) +
+            ", \"name\": " + tour::JsonString(tour::FirstString(json, "name")) + ", \"version\": " +
+            tour::JsonString(tour::FirstString(json, "modVersion")) + "}";
+    }
+    std::string settings;
+    for (const char* id : {"jc2.panau-weather", "jc2.graphics-options", "jc2.asset-composition"})
+        settings += std::string(settings.empty() ? "" : ",") + "\n    " + tour::JsonString(id) + ": " +
+            SettingsJson(jc2::SettingsFile(gameRoot, id));
+    std::ofstream out(run.folder / L"tour.json", std::ios::binary);
+    out << "{\n  \"panauWeather\": " << tour::JsonString(MOD_VERSION) << ",\n  \"game\": " <<
+        tour::JsonString(GameVersion()) << ",\n  \"mode\": " <<
+        tour::JsonString(mode == tour::Mode::Full ? "Full" : "Quick") << ",\n  \"started\": " <<
+        tour::JsonString(when) << ",\n  \"settleSeconds\": " << tour::kSettleSeconds << ",\n  \"mods\": [" << mods <<
+        "\n  ],\n  \"settings\": {" << settings << "\n  }\n}\n";
+    logFile.Write(out ? "Wrote tour.json with the game, mod versions and settings." :
+        "Could not write tour.json.");
+}
+
 void StartTour(tour::Mode mode)
 {
     EndTour("Stopped");
@@ -472,8 +571,10 @@ void StartTour(tour::Mode mode)
         jc2::ShowToast("Tour Failed: No Capture Folder", jc2::HudStatusIcon::Failure);
         return;
     }
-    std::fputs("step,file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,fall,"
-        "fog end,fog density,fog height,fog range,go fog,go clouds,go haze\n", run.table);
+    WriteTourManifest(mode, local);
+    // TODO: Fill the hdr file column once Asset Composition can capture the final HDR output.
+    std::fputs("step,file,hdr file,weather,biome,hour,saved,cover,rain,snow,gloom,fog,distance,light,ground,box,wind,"
+        "fall,veil,fog end,fog density,fog height,fog range,go fog,go clouds,go haze,go fog height\n", run.table);
     run.active = true;
     run.step = 0;
     run.saved = run.failed = 0;
@@ -529,12 +630,14 @@ void AdvanceTour(const Look& look, const Look& applied)
     const Fog& fog = state.writtenFog[Day];
     const auto& go = state.atmosphere;
     const bool sent = state.atmosphereSent;
-    std::fprintf(run.table, "%zu,%s,%s,%s,%02d:00,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.0f,"
-        "%.5f,%.0f,%.0f,%.2f,%.2f,%.2f\n", run.step + 1, TourShotPath().filename().string().c_str(),
-        KindName(step.kind), BiomeName(step.biome), step.hour, saved ? "yes" : "no", applied.cover, applied.rain,
-        applied.snow, applied.gloom, applied.fogDensity, applied.fogDistance, applied.light, applied.ground,
-        applied.box, applied.wind, applied.fall, fog.end, fog.density, fog.height, fog.range,
-        sent ? go.fogDensity : 1.0f, sent ? go.cloudCoverage : -1.0f, sent ? go.haze : 1.0f);
+    std::fprintf(run.table, "%zu,%s,,%s,%s,%02d:00,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,"
+        "%.2f %.2f %.2f x%.2f,%.0f,%.5f,%.0f,%.0f,%.2f,%.2f,%.2f,%.2f\n", run.step + 1,
+        TourShotPath().filename().string().c_str(), KindName(step.kind), BiomeName(step.biome), step.hour,
+        saved ? "yes" : "no", applied.cover, applied.rain, applied.snow, applied.gloom, applied.fogDensity,
+        applied.fogDistance, applied.light, applied.ground, applied.box, applied.wind, applied.fall, applied.veil.r,
+        applied.veil.g, applied.veil.b, applied.whiten, fog.end, fog.density, fog.height, fog.range,
+        sent ? go.fogDensity : 1.0f, sent ? go.cloudCoverage : -1.0f, sent ? go.haze : 1.0f,
+        sent ? go.fogHeight : 1.0f);
     std::fflush(run.table);
     char line[256];
     std::snprintf(line, sizeof(line), saved ? "Tour shot %zu saved: %s." : "Tour shot %zu failed: %s.", run.step + 1,
@@ -647,6 +750,7 @@ void Update(BYTE* environment)
     Approach(a.fall, look.fall, step);
     a.tint = weather::Lerp(a.tint, look.tint, step);
     Approach(a.whiten, look.whiten, step);
+    a.veil = weather::Lerp(a.veil, look.veil, step);
     Approach(a.snowSky, look.snowSky, step);
     Approach(a.air.clouds, look.air.clouds, step);
     Approach(a.air.haze, look.air.haze, step);

@@ -18,7 +18,8 @@ struct Step
 enum class Mode { Off, Quick, Full };
 
 /// <summary>Seconds each step holds before its shot, and the longest wait for the shot to be saved.</summary>
-constexpr float kSettleSeconds = 5.0f, kCaptureTimeout = 5.0f;
+/// <remarks>The hold lets rain and snow particles fill the air after the switch.</remarks>
+constexpr float kSettleSeconds = 8.0f, kCaptureTimeout = 5.0f;
 
 /// <summary>Returns the biome a weather type belongs to.</summary>
 inline weather::Biome HomeBiome(weather::Kind kind)

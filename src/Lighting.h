@@ -34,7 +34,7 @@ inline float Luma(float r, float g, float b)
 /// <param name="stock">Stock table, kRows RGBA rows.</param>
 /// <param name="out">Table to write, kRows RGBA rows. Alpha is copied.</param>
 /// <remarks>Clear rows move towards the rain rows by gloom and towards the snow rows by snowSky. Every row is then
-/// tinted and whitened.</remarks>
+/// tinted and moved towards the veil hue by whiten.</remarks>
 inline void TintColors(const float* stock, float* out, const Look& look)
 {
     const float gloom = std::clamp(look.gloom, 0.0f, 1.0f), snowSky = std::clamp(look.snowSky, 0.0f, 1.0f);
@@ -56,11 +56,13 @@ inline void TintColors(const float* stock, float* out, const Look& look)
         c[0] *= look.tint.r;
         c[1] *= look.tint.g;
         c[2] *= look.tint.b;
-        // White at the colour's own brightness, lifted a little so distant snow reads bright.
+        // The veil hue at the colour's own brightness, lifted a little so distant snow reads bright.
         const float white = std::min(1.0f, Luma(c[0], c[1], c[2]) * 1.25f + 0.04f);
+        const float veilLuma = std::max(1e-3f, Luma(look.veil.r, look.veil.g, look.veil.b));
+        const float veil[3]{look.veil.r / veilLuma, look.veil.g / veilLuma, look.veil.b / veilLuma};
         float* target = out + row * 4;
         for (int i = 0; i < 3; ++i)
-            target[i] = std::clamp(c[i] + (std::max(white, c[i]) - c[i]) * whiten, 0.0f, 4.0f);
+            target[i] = std::clamp(c[i] + (white * veil[i] - c[i]) * whiten, 0.0f, 4.0f);
         target[3] = source[3];
     }
 }
