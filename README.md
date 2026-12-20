@@ -6,7 +6,7 @@
 
 Varied weather that follows the biome, as in JC3 and JC4. Snow falls in the northern mountains, sandstorms blow and the air shimmers in the desert, thunderstorms roll over the jungle and fog settles in the morning. Fog, haze and sky colour follow the surroundings, and nights last long enough to play in.
 
-The mod drives the game's own cloud cover, precipitation, sky gradients and fog. No game file is replaced.
+The mod drives the game's own cloud cover, precipitation, sky gradients and fog. No game file is replaced. With Graphics Options 0.10.0 or later, its Height Fog, Volumetric Clouds and sky haze follow the weather and biome too.
 
 ## Settings
 
@@ -31,6 +31,10 @@ Rain falls as snow in the snow biome, thunderstorms there are blizzards, and sto
 | City | 32 | 26 | 16 | 14 | 6 | 6 | | | |
 
 Odds are relative, at Normal. Fog is three times as likely from 04:00 to 09:00.
+
+## Cheats
+
+The Cheats group applies when you resume play. Set Time sets the clock once. Set Weather switches at once and holds the weather until Cycle. Freeze Time, Time Speed (1x, 10x, 60x) and Force Biome stay on until turned off.
 
 ## Build
 

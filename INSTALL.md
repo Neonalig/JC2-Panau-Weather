@@ -9,10 +9,12 @@ Keep Asset Composition's Tamper Checks disabled (the default). Panau Weather pat
 Enable Diagnostic Logging. `JC2PanauWeather.log` in the game folder records:
 
 - the version, the settings, "Hooked the clock tick and the environment update.", "Hooked the day cycle event." and "Registered the heat shimmer pass."
+- on the first frame, "Found Graphics Options..." or "Graphics Options 0.10.0 or later is not loaded..."
 - "Took the stock sky colours and fog." with the stock day fog values, after the world loads
 - "Weather starts as ..." and "Weather X to Y over N s in Biome." at each change
 - holds: "A mission or cutscene set the weather...", "Cloud cover set to ... by the game..." and "Weather cycle resumes..."
-- every 10 s: clock time and rate, camera position, dominant biome and the share of each, weather and transition progress, seconds to the next change, and the cover, rain, snow, gloom, fog and light values written
+- every 10 s: clock time and rate, camera position, dominant biome and the share of each, weather and transition progress, seconds to the next change, and the cover, rain, snow, gloom, fog and light values written, and the Graphics Options atmosphere sent
+- "Cheat: ..." for each cheat applied
 - "Drew the first heat shimmer frame..." the first time the shimmer draws
 
 Check in game:
@@ -26,6 +28,8 @@ Check in game:
 7. **Fog.** Load a save at dawn or wait for Fog. Visibility drops to a few hundred metres and the sky turns pale.
 8. **Biome blend.** Fly from the jungle into the snow. The lighting fades over about 10 s, with no sudden jump at the border.
 9. **Missions.** Start a mission or cutscene with set weather. The log shows the hold, and the cycle does not fight the scripted sky.
-10. **Vanilla.** Set Weather Cycle and Biome Lighting to Vanilla, Heat Shimmer Off, and Day and Night Length to Vanilla. The sky, fog and clock match the unmodified game.
+10. **Graphics Options.** With Graphics Options 0.10.0 or later, Height Fog and Volumetric Clouds on, use Set Weather to go from Clear to Thunderstorm to Fog. The height fog thickens and turns grey, the volumetric clouds go from broken to overcast to medium, and the log's "Graphics Options atmosphere" line follows. In the snow the fog turns white, in the desert warm.
+11. **Cheats.** Open Mods, Panau Weather, Cheats. Set Time to 22:00 and resume: the clock jumps to night. Set Weather to Rain: rain starts within a few seconds and stays past the next change time. Set it back to Cycle: the cycle picks a new weather. Freeze Time On stops the clock, Time Speed 60x moves the sun across the sky in a few minutes. Force Biome Snow turns the lighting white anywhere. To set the same hour twice, choose Keep, resume, then choose the hour again.
+12. **Vanilla.** Set Weather Cycle and Biome Lighting to Vanilla, Heat Shimmer Off, and Day and Night Length to Vanilla. The sky, fog and clock match the unmodified game. With Graphics Options, the log shows "Graphics Options atmosphere: stock." and Graphics Options logs "Another mod restored the stock atmosphere."
 
 Report the log if "The weather update faulted" appears, the sky turns black or white, or the fog never changes.

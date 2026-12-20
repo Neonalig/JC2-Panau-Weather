@@ -1,3 +1,4 @@
+#include "../src/Atmosphere.h"
 #include "../src/Lighting.h"
 #include <cstdio>
 #include <cstring>
@@ -110,6 +111,59 @@ void Blending()
     Check(Near(towards.share[static_cast<int>(Biome::Desert)], 0.1f, 1e-5f), "biomes blend over time");
 }
 
+Biomes Only(Biome biome)
+{
+    Biomes biomes;
+    biomes.share[0] = 0;
+    biomes.share[static_cast<int>(biome)] = 1;
+    return biomes;
+}
+
+GraphicsOptionsAtmosphereV1 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0)
+{
+    return AtmosphereFor(Combine(Only(biome), kind, kind, 1, true, true), true, heat, washed);
+}
+
+void Atmosphere()
+{
+    const auto clear = AirOf(Biome::Temperate, Kind::Clear);
+    Check(clear.size == sizeof(clear), "atmosphere size");
+    Check(clear.cloudCoverage < 0.3f && clear.fogColorWeight == 0 && clear.fogDensity == 1 && clear.haze == 1,
+        "clear temperate is light cloud and stock fog");
+    const auto storm = AirOf(Biome::Jungle, Kind::Thunderstorm);
+    Check(storm.cloudCoverage >= 0.95f && storm.fogColorWeight > 0.6f && storm.fogColor[0] < 0.5f &&
+        Near(storm.fogColor[0], storm.fogColor[2], 0.1f), "storms are overcast and grey");
+    Check(AirOf(Biome::Temperate, Kind::Overcast).cloudCoverage > 0.7f, "overcast is high cloud");
+    const auto fog = AirOf(Biome::Temperate, Kind::Fog);
+    Check(fog.cloudCoverage > 0.4f && fog.cloudCoverage < 0.7f && fog.fogDensity > 3 && fog.haze > 1.5f,
+        "fog is medium cloud, dense and hazy");
+    const auto snow = AirOf(Biome::Snow, Kind::Clear);
+    Check(snow.fogColor[0] > 0.8f && snow.fogColor[2] > 0.8f && snow.fogColorWeight > 0.3f && snow.fogDensity > 1.5f,
+        "snow fog is white and thick");
+    const auto desert = AirOf(Biome::Desert, Kind::Clear);
+    Check(desert.fogColor[0] > desert.fogColor[2] + 0.2f && desert.haze > 1.3f, "desert fog is warm and hazy");
+    Check(AirOf(Biome::Desert, Kind::Clear, 1).haze > desert.haze, "heat raises the haze");
+    const auto city = AirOf(Biome::City, Kind::Clear);
+    Check(city.fogColor[0] >= city.fogColor[1] && city.fogColor[1] > city.fogColor[2], "city smog is yellow grey");
+    Check(AirOf(Biome::Temperate, Kind::Clear, 0, 1).haze < clear.haze, "rain washes the haze out");
+    const auto sand = AirOf(Biome::Desert, Kind::Sandstorm);
+    Check(sand.fogColor[0] > sand.fogColor[2] + 0.3f && sand.haze > 3, "sandstorms are orange and thick");
+
+    Biomes half;
+    half.share[0] = 0.5f;
+    half.share[static_cast<int>(Biome::Snow)] = 0.5f;
+    const auto mixed = AtmosphereFor(Combine(half, Kind::Clear, Kind::Clear, 1, true, true), true, 0, 0);
+    Check(mixed.fogColorWeight > 0 && mixed.fogColorWeight < snow.fogColorWeight, "biomes blend the fog colour");
+    const auto fading = AtmosphereFor(Combine(Only(Biome::Temperate), Kind::Clear, Kind::Overcast, 0.5f, true, true),
+        true, 0, 0);
+    Check(fading.cloudCoverage > clear.cloudCoverage && fading.cloudCoverage < 0.8f, "weather changes blend clouds");
+    const auto held = AtmosphereFor(Combine(Only(Biome::Snow), Kind::Clear, Kind::Clear, 1, false, true), false, 0, 0);
+    Check(held.cloudCoverage < 0 && held.fogColorWeight > 0.3f, "without the cycle clouds follow the game's rain");
+    const auto stock = AtmosphereFor(Combine(Biomes{}, Kind::Clear, Kind::Clear, 1, false, false), false, 0, 0);
+    Check(stock.fogDensity == 1 && stock.fogColorWeight == 0 && stock.haze == 1 && stock.cloudCoverage < 0,
+        "vanilla is the stock atmosphere");
+}
+
 void Tables()
 {
     float stock[kRows * 4], out[kRows * 4];
@@ -150,6 +204,7 @@ int main()
     Selection();
     Mapping();
     Blending();
+    Atmosphere();
     Tables();
     if (!failures)
         std::printf("All checks passed.\n");

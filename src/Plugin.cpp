@@ -1,4 +1,6 @@
 #include <Windows.h>
+#include "Atmosphere.h"
+#include "Cheats.h"
 #include "JC2Callbacks.h"
 #include "JC2GameplayPatches.h"
 #include "JC2Handlers.h"
@@ -61,6 +63,7 @@ struct Options
     int dayMinutes{30}, nightMinutes{15};
     ClockRates rates;
     bool customClock{true};
+    cheats::Values cheats;
 } options;
 
 template<class T>
@@ -94,6 +97,7 @@ void ReadOptions()
     options.rates = RatesFor(options.dayMinutes, options.nightMinutes);
     options.customClock = options.dayMinutes > 0 || options.nightMinutes > 0;
     logFile.Enable(jc2::logging::Enabled(ini.c_str(), L"General"));
+    options.cheats = cheats::Read(ini, [](const char* message) { logFile.Write(message); });
     char line[200];
     std::snprintf(line, sizeof(line), "Settings: weather cycle %s, bad weather x%.1f, weather length %.0f min, day %d "
         "min, night %d min, biome lighting %s, heat shimmer %.1f px.", options.weather ? "Varied" : "Vanilla",
@@ -126,6 +130,14 @@ struct State
     float stockColors[ColorTables][kRows * 4]{}, writtenColors[ColorTables][kRows * 4]{};
     Fog stockFog[FogSets]{}, writtenFog[FogSets]{};
     bool tablesWritten{};
+    // Weather the Set Weather cheat holds, or -1. snap skips the fade of the written values for one frame.
+    int forced{-1};
+    bool snap{};
+    // Graphics Options atmosphere: the export, the values sent last, and recent rain for the haze.
+    GraphicsOptionsSetAtmosphereFn setAtmosphere{};
+    bool atmosphereResolved{}, atmosphereSent{};
+    GraphicsOptionsAtmosphereV1 atmosphere{};
+    float washed{};
     float nextReport{};
     std::mt19937 random{GetTickCount()};
 } state;
@@ -173,6 +185,14 @@ void Survey()
         return;
     std::memcpy(state.position, p, sizeof(p));
     Biomes target;
+    if (options.cheats.biome >= 0)
+    {
+        target.share[0] = 0;
+        target.share[options.cheats.biome] = 1;
+        state.target = target;
+        state.cityShare = options.cheats.biome == static_cast<int>(Biome::City) ? 1.0f : 0.0f;
+        return;
+    }
     target.share[0] = 0;
     target.share[static_cast<int>(ClimateAt(map, p[0], p[1], p[2]))] += 2;
     for (int i = 0; i < 8; ++i)
@@ -275,7 +295,7 @@ void Approach(float& value, float target, float step)
 
 void Report(const Look& look, float hour)
 {
-    char line[400];
+    char line[512];
     const auto& s = state.biomes.share;
     std::snprintf(line, sizeof(line), "%02d:%02d, %.4f h/s. At %.0f %.0f %.0f: %s (temperate %.2f, jungle %.2f, desert "
         "%.2f, snow %.2f, city %.2f). Weather %s to %s %.0f%%, next in %.0f s%s. Cover %.2f, rain %.2f, snow %.2f, "
@@ -286,6 +306,47 @@ void Report(const Look& look, float hour)
         KindName(state.to), state.progress * 100.0f, state.remaining, state.holding ? ", held by a script" : "",
         look.cover, look.rain, look.snow, look.gloom, look.fogDensity, look.fogDistance, look.light);
     logFile.Write(line);
+    if (!state.setAtmosphere)
+        return;
+    const auto& sent = state.atmosphere;
+    if (state.atmosphereSent)
+        std::snprintf(line, sizeof(line), "Graphics Options atmosphere: fog x%.2f, fog colour %.2f %.2f %.2f at %.0f%%, "
+            "clouds %.2f, haze x%.2f.", sent.fogDensity, sent.fogColor[0], sent.fogColor[1], sent.fogColor[2],
+            sent.fogColorWeight * 100.0f, sent.cloudCoverage, sent.haze);
+    else
+        std::snprintf(line, sizeof(line), "Graphics Options atmosphere: stock.");
+    logFile.Write(line);
+}
+
+/// <summary>Finds the Graphics Options export once, on the first frame, after every mod has loaded.</summary>
+void ResolveAtmosphere()
+{
+    state.atmosphereResolved = true;
+    const auto module = GetModuleHandleW(L"JC2GraphicsOptions.asi");
+    state.setAtmosphere = module ? reinterpret_cast<GraphicsOptionsSetAtmosphereFn>(GetProcAddress(module,
+        GRAPHICS_OPTIONS_SET_ATMOSPHERE)) : nullptr;
+    logFile.Write(state.setAtmosphere ? "Found Graphics Options. Its height fog, volumetric clouds and sky haze follow "
+        "the weather." : "Graphics Options 0.10.0 or later is not loaded. Its atmosphere is left alone.");
+}
+
+/// <summary>Sends the atmosphere to Graphics Options when it changed, or restores stock when both the weather cycle
+/// and biome lighting are Vanilla.</summary>
+void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
+{
+    if (!state.setAtmosphere)
+        return;
+    if (!weatherDriven && !options.lighting)
+    {
+        if (state.atmosphereSent)
+            state.setAtmosphere(nullptr);
+        state.atmosphereSent = false;
+        return;
+    }
+    const auto next = AtmosphereFor(look, weatherDriven, heat, state.washed);
+    if (state.atmosphereSent && std::memcmp(&next, &state.atmosphere, sizeof(next)) == 0)
+        return;
+    state.atmosphere = next;
+    state.atmosphereSent = state.setAtmosphere(&next) != 0;
 }
 
 /// Runs once per frame before the game updates its environment.
@@ -293,6 +354,8 @@ void Update(BYTE* environment)
 {
     if (liveSettings.Changed())
         ReadOptions();
+    if (!state.atmosphereResolved)
+        ResolveAtmosphere();
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     if (!state.frequency.QuadPart)
@@ -331,14 +394,30 @@ void Update(BYTE* environment)
             state.applied.cover = cover;
     }
 
-    if (options.weather)
+    // Set Weather holds a weather until Cycle is chosen, over scripted holds too. Cycle then picks the next weather.
+    if (options.cheats.weather != state.forced)
+    {
+        state.forced = options.cheats.weather;
+        if (state.forced >= 0)
+        {
+            state.from = state.to = static_cast<Kind>(state.forced);
+            state.progress = 1;
+            state.started = true;
+            state.snap = true;
+        }
+        else
+            state.remaining = 0;
+    }
+    const bool forced = state.forced >= 0;
+    if (options.weather && !forced)
         Cycle(dt);
-    const bool driveWeather = options.weather && !hold;
+    const bool driveWeather = forced || (options.weather && !hold);
     const Look look = Combine(state.biomes, state.from, state.to, state.progress, driveWeather, options.lighting);
     // Written values follow the look with a 6 s time constant so holds, loads and setting changes fade.
-    const float step = 1.0f - std::exp(-dt / 6.0f);
+    const float step = state.snap ? 1.0f : 1.0f - std::exp(-dt / 6.0f);
+    state.snap = false;
     auto& a = state.applied;
-    if (!state.overriding && !hold)
+    if (!state.overriding && !hold && !forced)
         a.cover = cover;
     Approach(a.cover, look.cover, step);
     Approach(a.rain, look.rain, step);
@@ -350,6 +429,12 @@ void Update(BYTE* environment)
     a.tint = weather::Lerp(a.tint, look.tint, step);
     Approach(a.whiten, look.whiten, step);
     Approach(a.snowSky, look.snowSky, step);
+    Approach(a.air.clouds, look.air.clouds, step);
+    Approach(a.air.haze, look.air.haze, step);
+    Approach(a.air.fogWeight, look.air.fogWeight, step);
+    a.air.fog = weather::Lerp(a.air.fog, look.air.fog, step);
+    // Rain washes the haze out, recovering over about 10 minutes.
+    state.washed = std::max(std::clamp(a.rain, 0.0f, 1.0f), state.washed * std::exp(-dt / 600.0f));
 
     if (driveWeather)
     {
@@ -367,8 +452,6 @@ void Update(BYTE* environment)
         state.overriding = false;
     }
 
-    // TODO: Pass a.fogDensity, a.fogDistance and a.cover to the Graphics Options height fog and volumetric clouds once
-    // it exposes a runtime interface for them.
     TakeStockTables(environment, weatherObject);
     WriteTables(environment, weatherObject, a);
 
@@ -377,6 +460,7 @@ void Update(BYTE* environment)
     const float heat = std::clamp((hour - 9.0f) / 2.0f, 0.0f, 1.0f) * std::clamp((18.0f - hour) / 2.0f, 0.0f, 1.0f);
     shimmer::SetStrength(options.shimmer * state.biomes.share[static_cast<int>(Biome::Desert)] * heat *
         (1.0f - std::clamp(a.gloom * 1.5f, 0.0f, 1.0f)) * (1.0f - std::clamp(a.rain * 2.0f, 0.0f, 1.0f)));
+    SendAtmosphere(a, driveWeather, heat);
 
     if (logFile.Enabled() && state.elapsed >= state.nextReport)
     {
@@ -416,16 +500,21 @@ void __fastcall EnvironmentUpdate(BYTE* environment, void*, DWORD flag)
     reinterpret_cast<void(__thiscall*)(BYTE*, DWORD)>(nextEnvironmentUpdate)(environment, flag);
 }
 
-/// Scales the time step by the custom clock rate for the current hour band.
+/// Scales the time step by the custom clock rate for the current hour band and the time cheats.
 void __fastcall ClockTick(BYTE* clock, void*)
 {
     const auto tick = reinterpret_cast<void(__thiscall*)(BYTE*)>(nextClockTick);
-    if (!options.customClock)
+    const float setHour = cheats::TakeHour();
+    if (setHour >= 0)
+        Field<float>(clock, ClockHour) = setHour;
+    const auto& c = options.cheats;
+    if (!options.customClock && !c.freeze && c.speed == 1)
         return tick(clock);
     auto& scale = Field<float>(clock, ClockScale);
     const float hour = Field<float>(clock, ClockHour);
     const float stock = scale;
-    scale = stock * BandRate(options.rates, hour) / BandRate(ClockRates{}, hour);
+    const float rate = options.customClock ? BandRate(options.rates, hour) / BandRate(ClockRates{}, hour) : 1.0f;
+    scale = c.freeze ? 0.0f : stock * rate * c.speed;
     tick(clock);
     scale = stock;
 }

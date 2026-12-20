@@ -43,19 +43,73 @@ inline Color operator*(Color a, Color b)
     return {a.r * b.r, a.g * b.g, a.b * b.b};
 }
 
+/// <summary>What one weather or biome does to the Graphics Options atmosphere.</summary>
+/// <remarks>clouds is the volumetric cloud coverage, 0 to 1. haze multiplies the sky haze. fog is the linear height fog
+/// colour, applied by fogWeight, 0 to 1.</remarks>
+struct Air
+{
+    float clouds{0.5f}, haze{1};
+    Color fog{};
+    float fogWeight{};
+};
+
+/// <summary>Returns the atmosphere of a weather type.</summary>
+inline Air KindAir(Kind kind)
+{
+    switch (kind)
+    {
+    case Kind::Cloudy: return {0.45f, 1.1f};
+    case Kind::Overcast: return {0.8f, 1.2f, {0.52f, 0.55f, 0.58f}, 0.45f};
+    case Kind::Rain: return {0.9f, 0.9f, {0.45f, 0.48f, 0.52f}, 0.6f};
+    case Kind::Thunderstorm: return {1.0f, 0.9f, {0.35f, 0.37f, 0.42f}, 0.7f};
+    case Kind::Fog: return {0.55f, 2.5f, {0.75f, 0.77f, 0.8f}, 0.6f};
+    case Kind::Snowfall: return {0.85f, 1.3f, {0.82f, 0.85f, 0.9f}, 0.6f};
+    case Kind::Blizzard: return {1.0f, 2.0f, {0.88f, 0.9f, 0.94f}, 0.8f};
+    case Kind::Sandstorm: return {0.35f, 3.0f, {0.72f, 0.5f, 0.3f}, 0.8f};
+    default: return {0.2f, 1.0f};
+    }
+}
+
+/// <summary>Returns the atmosphere a biome adds in any weather.</summary>
+/// <remarks>clouds is unused.</remarks>
+inline Air BiomeAir(Biome biome)
+{
+    switch (biome)
+    {
+    case Biome::Jungle: return {0.5f, 1.2f, {0.62f, 0.7f, 0.64f}, 0.3f};
+    case Biome::Desert: return {0.5f, 1.5f, {0.85f, 0.66f, 0.45f}, 0.45f};
+    case Biome::Snow: return {0.5f, 1.1f, {0.88f, 0.91f, 0.95f}, 0.5f};
+    case Biome::City: return {0.5f, 1.3f, {0.62f, 0.6f, 0.5f}, 0.4f};
+    default: return {};
+    }
+}
+
+/// <summary>Blends two atmospheres. Fog colours blend by their weights.</summary>
+inline Air Mix(const Air& a, const Air& b, float t)
+{
+    Air out{a.clouds + (b.clouds - a.clouds) * t, a.haze + (b.haze - a.haze) * t, {}, 0};
+    const float wa = a.fogWeight * (1 - t), wb = b.fogWeight * t;
+    out.fogWeight = wa + wb;
+    if (out.fogWeight > 1e-5f)
+        out.fog = {(a.fog.r * wa + b.fog.r * wb) / out.fogWeight, (a.fog.g * wa + b.fog.g * wb) / out.fogWeight,
+                   (a.fog.b * wa + b.fog.b * wb) / out.fogWeight};
+    return out;
+}
+
 /// <summary>What one weather or biome does to the sky, precipitation, fog and light.</summary>
 /// <remarks>
 /// cover is the game's cloud amount, 1 for the stock sky. rain is the precipitation intensity, 0 to 1, and snow the
 /// share of it falling as snow. gloom moves clear-sky colours and fog towards the game's rain set, 0 to 1. fogDensity
 /// and fogDistance multiply the game's fog density and fog distance. light multiplies the sun light. tint multiplies
 /// fog and cloud colours. whiten moves them towards white, 0 to 1. snowSky moves clear-sky colours and fog towards
-/// the game's snow set, 0 to 1.
+/// the game's snow set, 0 to 1. air is the Graphics Options atmosphere.
 /// </remarks>
 struct Look
 {
     float cover{1}, rain{}, snow{}, gloom{}, fogDensity{1}, fogDistance{1}, light{1};
     Color tint{};
     float whiten{}, snowSky{};
+    Air air{};
 };
 
 /// <summary>Returns the look of a weather type.</summary>
@@ -206,6 +260,7 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
     const float t = std::clamp(progress, 0.0f, 1.0f);
     const float smooth = t * t * (3 - 2 * t);
     Look out{0, 0, 0, 0, 0, 0, 0, {0, 0, 0}};
+    out.air = {0, 0, {0, 0, 0}, 0};
     float snowRain{};
     for (int i = 0; i < kBiomes; ++i)
     {
@@ -236,7 +291,21 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         out.tint = {out.tint.r + w * tint.r, out.tint.g + w * tint.g, out.tint.b + w * tint.b};
         out.whiten += w * std::max(a.whiten, place.whiten);
         out.snowSky += w * place.snowSky;
+        // Weather fog colour lies over the biome's.
+        const Air air = weather ? Mix(KindAir(LocalKind(from, biome)), KindAir(LocalKind(to, biome)), smooth) : Air{};
+        const Air local = biomeLighting ? BiomeAir(biome) : Air{};
+        const float under = local.fogWeight * (1 - air.fogWeight), weight = air.fogWeight + under;
+        out.air.clouds += w * air.clouds;
+        out.air.haze += w * air.haze * local.haze;
+        out.air.fogWeight += w * weight;
+        out.air.fog = {out.air.fog.r + w * (air.fog.r * air.fogWeight + local.fog.r * under),
+                       out.air.fog.g + w * (air.fog.g * air.fogWeight + local.fog.g * under),
+                       out.air.fog.b + w * (air.fog.b * air.fogWeight + local.fog.b * under)};
     }
+    // out.air.fog holds weighted sums until here.
+    const float fogWeight = out.air.fogWeight;
+    out.air.fog = fogWeight > 1e-5f ? Color{out.air.fog.r / fogWeight, out.air.fog.g / fogWeight,
+                                            out.air.fog.b / fogWeight} : Color{};
     out.snow = out.rain > 1e-4f ? std::clamp(snowRain / out.rain, 0.0f, 1.0f) : 0.0f;
     return out;
 }
