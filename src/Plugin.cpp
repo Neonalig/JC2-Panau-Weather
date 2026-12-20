@@ -317,7 +317,7 @@ void Update(BYTE* environment)
     // A script or save load that sets the cover holds the cycle until it has been quiet for a while.
     auto& cover = Field<float>(weatherObject, WeatherCover);
     const bool transition = Field<BYTE>(weatherObject, WeatherTransition) != 0;
-    if (state.overriding && (transition || std::fabs(cover - state.writtenCover) > 1e-4f))
+    if (transition || (state.overriding && std::fabs(cover - state.writtenCover) > 1e-4f))
         state.holdUntil = std::max(state.holdUntil, state.elapsed + ExternalHold);
     const bool hold = state.elapsed < state.holdUntil;
     if (hold != state.holding)
@@ -439,7 +439,8 @@ DWORD __fastcall DayCycle(BYTE* self, void*, DWORD event, DWORD argument)
         nullptr;
     const float before = weatherObject ? *reinterpret_cast<const float*>(weatherObject + WeatherCover) : 0.0f;
     const auto result = reinterpret_cast<DWORD(__thiscall*)(BYTE*, DWORD, DWORD)>(nextDayCycle)(self, event, argument);
-    if (weatherObject && (*reinterpret_cast<const float*>(weatherObject + WeatherCover) != before ||
+    // World-data events that fire while the world loads, before the first weather update, do not hold.
+    if (state.started && weatherObject && (*reinterpret_cast<const float*>(weatherObject + WeatherCover) != before ||
         weatherObject[WeatherTransition]))
     {
         state.holdUntil = std::max(state.holdUntil, state.elapsed + ScriptedHold);
