@@ -80,8 +80,6 @@ BYTE* game{};
 jc2::logging::Live logFile;
 jc2::LiveSettings liveSettings{"jc2.panau-weather"};
 std::filesystem::path ini, gameRoot;
-// A Test Tour setting change waiting for the next weather update, or -1.
-int tourRequest{-1};
 
 /// Particle speeds the precipitation step reads, in its own units. Stock until a weather is driven.
 struct DropSpeeds
@@ -98,7 +96,6 @@ struct Options
     int dayMinutes{30}, nightMinutes{15};
     ClockRates rates;
     bool customClock{true};
-    cheats::Values cheats;
 } options;
 
 template<class T>
@@ -132,9 +129,6 @@ void ReadOptions()
     options.rates = RatesFor(options.dayMinutes, options.nightMinutes);
     options.customClock = options.dayMinutes > 0 || options.nightMinutes > 0;
     logFile.Enable(jc2::logging::Enabled(ini.c_str(), L"General"));
-    options.cheats = cheats::Read(ini, [](const char* message) { logFile.Write(message); });
-    if (options.cheats.tour >= 0)
-        tourRequest = options.cheats.tour;
     char line[200];
     std::snprintf(line, sizeof(line), "Settings: weather cycle %s, bad weather x%.1f, weather length %.0f min, day %d "
         "min, night %d min, biome lighting %s, heat shimmer %.1f px.", options.weather ? "Varied" : "Vanilla",
@@ -248,7 +242,7 @@ void Survey()
         return;
     std::memcpy(state.position, p, sizeof(p));
     Biomes target;
-    const int forcedBiome = TourStep() ? static_cast<int>(TourStep()->biome) : options.cheats.biome;
+    const int forcedBiome = TourStep() ? static_cast<int>(TourStep()->biome) : cheats::Current().biome;
     if (forcedBiome >= 0)
     {
         target.share[0] = 0;
@@ -726,10 +720,9 @@ void Update(BYTE* environment)
     if (!weatherObject || !precipitation)
         return;
 
-    if (tourRequest >= 0)
+    if (const int request = cheats::TakeTour(); request >= 0)
     {
-        const auto mode = static_cast<tour::Mode>(tourRequest);
-        tourRequest = -1;
+        const auto mode = static_cast<tour::Mode>(request);
         if (mode == tour::Mode::Off)
             EndTour("Cancelled");
         else
@@ -768,7 +761,7 @@ void Update(BYTE* environment)
 
     // Set Weather and the Test Tour hold a weather in every biome until Cycle is chosen, over scripted holds too.
     // Cycle then picks the next weather.
-    const int want = TourStep() ? static_cast<int>(TourStep()->kind) : options.cheats.weather;
+    const int want = TourStep() ? static_cast<int>(TourStep()->kind) : cheats::Current().weather;
     if (want != state.forced)
     {
         state.forced = want;
@@ -903,7 +896,7 @@ void __fastcall ClockTick(BYTE* clock, void*)
     const float setHour = cheats::TakeHour();
     if (setHour >= 0)
         Field<float>(clock, ClockHour) = setHour;
-    const auto& c = options.cheats;
+    const auto c = cheats::Current();
     // The Test Tour holds the clock for its shots.
     const bool freeze = c.freeze || run.active;
     if (!options.customClock && !freeze && c.speed == 1)
@@ -1035,5 +1028,7 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     game = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
     logFile.Begin((root / L"JC2PanauWeather.log").c_str(), jc2::logging::Enabled(ini.c_str(), L"General"));
     logFile.Write("Panau Weather " MOD_VERSION " loaded.");
+    logFile.Write(cheats::Register([](const char* line) { logFile.Write(line); }) ? "Cheat menu page added." :
+        "Could not add the cheat menu page. Panau Weather needs Asset Composition 0.20.0 or later.");
     jc2::QueueStartup("PanauWeather::Install", [] { return Install(); }, logFile.Enabled() ? logFile.Path() : nullptr);
 }

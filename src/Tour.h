@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-// TODO: Move the Test Tour to the Asset Composition cheat menu with the other cheats.
 namespace tour {
 
 /// <summary>One shot of the Test Tour: a weather held in a forced biome at a set hour.</summary>
