@@ -22,7 +22,7 @@ Check in game:
 3. **Weather changes.** Set Weather Length to 5 minutes and Bad Weather to Often. Within 10 minutes the log shows at least one change, and the sky, fog and rain follow it over 1-2 minutes.
 4. **Rain and thunder.** In the jungle or grassland, wait for Rain or Thunderstorm. Rain falls everywhere, not only under dense clouds. The sky and fog turn grey and the sun dims. Thunderstorm brings lightning.
 5. **Snow.** Fly to the snowy mountains in the north. The log's dominant biome reads Snow. During Rain, Thunderstorm, Snowfall or Blizzard, snow falls. In any weather the distance is whiter and the fog thicker than in the south.
-6. **Desert.** Fly to the desert in the north-east. The log reads Desert. The haze is warm. Between 10:00 and 17:00 under a clear sky, distant terrain and the horizon ripple. Heat Shimmer Strong makes it obvious, Off removes it. A Sandstorm turns the air orange-brown and close.
+6. **Desert.** Fly to the desert. The log reads Desert. The haze is warm. Between 10:00 and 17:00 under a clear sky, distant terrain and the horizon ripple. Heat Shimmer Strong makes it obvious, Off removes it. A Sandstorm turns the air orange-brown and close.
 7. **Fog.** Load a save at dawn or wait for Fog. Visibility drops to a few hundred metres and the sky turns pale.
 8. **Biome blend.** Fly from the jungle into the snow. The lighting fades over about 10 s, with no sudden jump at the border.
 9. **Missions.** Start a mission or cutscene with set weather. The log shows the hold, and the cycle does not fight the scripted sky.
