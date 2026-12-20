@@ -2,7 +2,7 @@
   "version": 1,
   "id": "jc2.panau-weather",
   "name": "Panau Weather",
-  "asi": "JC2PanauWeather.asi",
+  "asi": "PanauWeather.asi",
   "section": "General",
   "frameworkVersion": "0.19.0",
   "settings": [
@@ -14,6 +14,6 @@
     {"key":"HeatShimmer","label":"Heat Shimmer","default":"1","description":"Distant air ripples in the desert from 09:00 to 18:00 under a clear sky.","group":"Lighting","choices":[{"value":"0","label":"Off","chip":"Vanilla"},{"value":"1","label":"Subtle","chip":"Recommended"},{"value":"2","label":"Strong"}],"apply":"resume"},
     {"key":"DayLength","label":"Day Length","default":"30","description":"Real minutes from 06:00 to 18:00. Dawn and dusk hours run slower.","group":"Time","choices":[{"value":"0","label":"Vanilla","chip":"Vanilla","description":"About 42 minutes, 24 of them around noon."},{"value":"20","label":"20 Minutes"},{"value":"30","label":"30 Minutes","chip":"Recommended"},{"value":"45","label":"45 Minutes"},{"value":"60","label":"60 Minutes"}],"apply":"resume"},
     {"key":"NightLength","label":"Night Length","default":"15","description":"Real minutes from 18:00 to 06:00.","group":"Time","choices":[{"value":"0","label":"Vanilla","chip":"Vanilla","description":"About 8 minutes."},{"value":"10","label":"10 Minutes"},{"value":"15","label":"15 Minutes","chip":"Recommended"},{"value":"20","label":"20 Minutes"},{"value":"30","label":"30 Minutes"}],"apply":"resume"},
-    {"key":"Logging","label":"Diagnostic Logging","default":"0","description":"Record the clock, biome, weather and transitions in JC2PanauWeather.log every 10 s.","group":"Diagnostics","choices":[{"value":"0","label":"Disabled","chip":"Recommended","description":"Keep diagnostic logging off."},{"value":"1","label":"Enabled","description":"Record diagnostic information."}],"apply":"resume"}
+    {"key":"Logging","label":"Diagnostic Logging","default":"0","description":"Record the clock, biome, weather and transitions in PanauWeather.log every 10 s.","group":"Diagnostics","choices":[{"value":"0","label":"Disabled","chip":"Recommended","description":"Keep diagnostic logging off."},{"value":"1","label":"Enabled","description":"Record diagnostic information."}],"apply":"resume"}
   ]
 }

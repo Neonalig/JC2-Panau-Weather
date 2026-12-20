@@ -443,7 +443,7 @@ void ResolveAtmosphere()
 {
     state.atmosphereResolved = true;
     state.windAngle = Roll() * 6.2831853f;
-    const auto module = GetModuleHandleW(L"JC2GraphicsOptions.asi");
+    const auto module = GetModuleHandleW(L"GraphicsOptions.asi");
     state.setAtmosphere = module ? reinterpret_cast<GraphicsOptionsSetAtmosphereFn>(GetProcAddress(module,
         GRAPHICS_OPTIONS_SET_ATMOSPHERE)) : nullptr;
     logFile.Write(state.setAtmosphere ? "Found Graphics Options. Its height fog, volumetric clouds, sky haze, "
@@ -545,7 +545,7 @@ void EndTour(const char* reason)
     std::snprintf(line, sizeof(line), "Test Tour restored %05.2f h, %s towards %s at %.0f%%, %s surroundings.", run.hour,
         KindName(run.from), KindName(run.to), run.transition.progress * 100.0f, BiomeName(run.biomes.Dominant()));
     logFile.Write(line);
-    const auto relative = (std::filesystem::path(L"JC2AssetComposition") / L"Captures" / run.folder.filename()).string();
+    const auto relative = (std::filesystem::path(L"AssetComposition") / L"Captures" / run.folder.filename()).string();
     std::snprintf(line, sizeof(line), "Tour %s: %d Shots in %s", reason, run.saved, relative.c_str());
     jc2::ShowToast(line, run.failed || run.step < run.steps.size() ? jc2::HudStatusIcon::Warning :
         jc2::HudStatusIcon::Success);
@@ -614,7 +614,7 @@ void WriteTourManifest(tour::Mode mode, const std::tm& started)
     std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &started);
     std::string mods;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(gameRoot / L"JC2AssetComposition" / L"mods", error))
+    for (const auto& entry : std::filesystem::directory_iterator(gameRoot / L"AssetComposition" / L"mods", error))
     {
         const auto name = entry.path().filename().wstring();
         constexpr std::wstring_view suffix = L".jc2settings.json";
@@ -652,7 +652,7 @@ void StartTour(tour::Mode mode)
     localtime_s(&local, &now);
     wchar_t name[32];
     std::wcsftime(name, 32, L"Tour-%Y%m%d-%H%M%S", &local);
-    run.folder = gameRoot / L"JC2AssetComposition" / L"Captures" / name;
+    run.folder = gameRoot / L"AssetComposition" / L"Captures" / name;
     std::error_code error;
     std::filesystem::create_directories(run.folder, error);
     if (error || _wfopen_s(&run.table, (run.folder / L"index.csv").c_str(), L"w") || !run.table)
@@ -1096,7 +1096,7 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     gameRoot = root;
     ini = jc2::SettingsFile(root, "jc2.panau-weather");
     game = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
-    logFile.Begin((root / L"JC2PanauWeather.log").c_str(), jc2::logging::Enabled(ini.c_str(), L"General"));
+    logFile.Begin((root / L"PanauWeather.log").c_str(), jc2::logging::Enabled(ini.c_str(), L"General"));
     logFile.Write("Panau Weather " MOD_VERSION " loaded.");
     logFile.Write(cheats::Register([](const char* line) { logFile.Write(line); }) ? "Cheat menu page added." :
         "Could not add the cheat menu page. Panau Weather needs Asset Composition 0.21.0 or later.");
