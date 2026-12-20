@@ -190,6 +190,29 @@ void Transitions()
     Check(TransitionSeconds(60, false) == 60, "the setting sets the duration");
 }
 
+GraphicsOptionsAtmosphereV3 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0);
+
+void Precipitation()
+{
+    const auto clear = AirOf(Biome::Temperate, Kind::Clear);
+    Check(clear.precipitation == 0 && clear.windSpeed == 4, "clear is dry and calm");
+    const auto storm = AirOf(Biome::Temperate, Kind::Thunderstorm);
+    Check(storm.precipitation >= 0.95f && storm.snowShare == 0 && storm.dustShare == 0 && storm.windSpeed == 16,
+        "thunderstorms pour rain in a storm wind");
+    const auto blizzard = AirOf(Biome::Snow, Kind::Blizzard);
+    Check(blizzard.snowShare > 0.99f && blizzard.dustShare == 0 && blizzard.windSpeed == 18, "blizzards send snow");
+    const auto sand = AirOf(Biome::Desert, Kind::Sandstorm);
+    Check(sand.dustShare > 0.99f && sand.snowShare < 0.01f && sand.windSpeed == 14, "sandstorms send dust, not snow");
+    Check(AirOf(Biome::Temperate, Kind::Fog).windSpeed == 2, "fog is still");
+    const auto stock = AtmosphereFor(KindLook(Kind::Rain), false, 0, 0);
+    Check(stock.precipitation < 0 && stock.windSpeed < 0, "undriven weather follows the game");
+    const auto half = AtmosphereFor(Blend(Combine(Only(Biome::Temperate), Kind::Clear, Kind::Clear, 1, true, true),
+        Combine(Only(Biome::Temperate), Kind::Thunderstorm, Kind::Thunderstorm, 1, true, true), 0.5f), true, 0, 0);
+    Check(half.windSpeed > 4 && half.windSpeed < 16 && half.precipitation > 0 && half.precipitation < 0.2f,
+        "wind and precipitation blend in a change");
+    Check(storm.size == sizeof(GraphicsOptionsAtmosphereV3), "atmosphere is V3");
+}
+
 Biomes Only(Biome biome)
 {
     Biomes biomes;
@@ -198,7 +221,7 @@ Biomes Only(Biome biome)
     return biomes;
 }
 
-GraphicsOptionsAtmosphereV2 AirOf(Biome biome, Kind kind, float heat = 0, float washed = 0)
+GraphicsOptionsAtmosphereV3 AirOf(Biome biome, Kind kind, float heat, float washed)
 {
     return AtmosphereFor(Combine(Only(biome), kind, kind, 1, true, true), true, heat, washed);
 }
@@ -233,9 +256,11 @@ void Atmosphere()
     Check(city.fogColor[0] >= city.fogColor[1] && city.fogColor[1] > city.fogColor[2], "city smog is yellow grey");
     Check(AirOf(Biome::Temperate, Kind::Clear, 0, 1).haze < clear.haze, "rain washes the haze out");
     const auto sand = AirOf(Biome::Desert, Kind::Sandstorm);
-    Check(sand.cloudCoverage < 0.1f && sand.fogColorWeight >= 0.95f, "sandstorms are dust, not clouds");
+    Check(sand.cloudCoverage < 0.1f && sand.fogColorWeight >= 0.7f && sand.fogColorWeight <= 0.9f,
+        "sandstorms are dust, not clouds");
     Check(AirOf(Biome::Temperate, Kind::Fog).fogColorWeight >= 0.95f, "fog sets the height fog colour");
-    Check(sand.fogColor[0] > sand.fogColor[2] + 0.2f && sand.fogColor[2] > 0.45f && sand.haze > 1.5f &&
+    Check(sand.fogColor[0] > sand.fogColor[2] + 0.1f && sand.fogColor[0] < sand.fogColor[2] + 0.2f &&
+        sand.fogColor[2] > 0.55f && sand.haze > 1.5f &&
         sand.haze < 3 && sand.fogDensity < 30, "sandstorm dust is pale tan and thinner than fog");
 
     Biomes half;
@@ -421,6 +446,7 @@ int main()
     Blending();
     Transitions();
     Atmosphere();
+    Precipitation();
     Tables();
     Stock();
     Veils();

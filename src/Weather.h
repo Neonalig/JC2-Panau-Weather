@@ -45,12 +45,13 @@ inline Color operator*(Color a, Color b)
 
 /// <summary>What one weather or biome does to the Graphics Options atmosphere.</summary>
 /// <remarks>clouds is the volumetric cloud coverage, 0 to 1. haze multiplies the sky haze. fog is the linear height fog
-/// colour, applied by fogWeight, 0 to 1.</remarks>
+/// colour, applied by fogWeight, 0 to 1. wind is the wind speed at 10 m in m/s, which sets the sea state.</remarks>
 struct Air
 {
     float clouds{0.5f}, haze{1};
     Color fog{};
     float fogWeight{};
+    float wind{4};
 };
 
 /// <summary>Returns the atmosphere of a weather type.</summary>
@@ -58,26 +59,26 @@ inline Air KindAir(Kind kind)
 {
     switch (kind)
     {
-    case Kind::Cloudy: return {0.45f, 1.1f};
-    case Kind::Overcast: return {0.8f, 1.2f, {0.52f, 0.55f, 0.58f}, 0.45f};
-    case Kind::Rain: return {0.9f, 0.9f, {0.45f, 0.48f, 0.52f}, 0.6f};
-    case Kind::Thunderstorm: return {1.0f, 0.9f, {0.35f, 0.37f, 0.42f}, 0.7f};
-    case Kind::Fog: return {0.55f, 2.5f, {0.8f, 0.81f, 0.82f}, 1.0f};
-    case Kind::Snowfall: return {0.85f, 1.3f, {0.82f, 0.85f, 0.9f}, 0.6f};
-    case Kind::Blizzard: return {1.0f, 2.0f, {0.88f, 0.9f, 0.94f}, 0.8f};
-    case Kind::Sandstorm: return {0.05f, 1.6f, {0.82f, 0.7f, 0.54f}, 1.0f};
-    default: return {0.2f, 1.0f};
+    case Kind::Cloudy: return {0.45f, 1.1f, {}, 0, 6};
+    case Kind::Overcast: return {0.8f, 1.2f, {0.52f, 0.55f, 0.58f}, 0.45f, 8};
+    case Kind::Rain: return {0.9f, 0.9f, {0.45f, 0.48f, 0.52f}, 0.6f, 9};
+    case Kind::Thunderstorm: return {1.0f, 0.9f, {0.35f, 0.37f, 0.42f}, 0.7f, 16};
+    case Kind::Fog: return {0.55f, 2.5f, {0.8f, 0.81f, 0.82f}, 1.0f, 2};
+    case Kind::Snowfall: return {0.85f, 1.3f, {0.82f, 0.85f, 0.9f}, 0.6f, 8};
+    case Kind::Blizzard: return {1.0f, 2.0f, {0.88f, 0.9f, 0.94f}, 0.8f, 18};
+    case Kind::Sandstorm: return {0.05f, 1.6f, {0.8f, 0.75f, 0.66f}, 0.8f, 14};
+    default: return {0.2f, 1.0f, {}, 0, 4};
     }
 }
 
 /// <summary>Returns the atmosphere a biome adds in any weather.</summary>
-/// <remarks>clouds is unused.</remarks>
+/// <remarks>clouds and wind are unused.</remarks>
 inline Air BiomeAir(Biome biome)
 {
     switch (biome)
     {
     case Biome::Jungle: return {0.5f, 1.2f, {0.62f, 0.7f, 0.64f}, 0.3f};
-    case Biome::Desert: return {0.5f, 1.5f, {0.85f, 0.66f, 0.45f}, 0.45f};
+    case Biome::Desert: return {0.5f, 1.5f, {0.84f, 0.74f, 0.6f}, 0.4f};
     case Biome::Snow: return {0.5f, 1.1f, {0.88f, 0.91f, 0.95f}, 0.5f};
     case Biome::City: return {0.5f, 1.3f, {0.62f, 0.6f, 0.5f}, 0.4f};
     default: return {};
@@ -87,7 +88,7 @@ inline Air BiomeAir(Biome biome)
 /// <summary>Blends two atmospheres. Fog colours blend by their weights.</summary>
 inline Air Mix(const Air& a, const Air& b, float t)
 {
-    Air out{a.clouds + (b.clouds - a.clouds) * t, a.haze + (b.haze - a.haze) * t, {}, 0};
+    Air out{a.clouds + (b.clouds - a.clouds) * t, a.haze + (b.haze - a.haze) * t, {}, 0, a.wind + (b.wind - a.wind) * t};
     const float wa = a.fogWeight * (1 - t), wb = b.fogWeight * t;
     out.fogWeight = wa + wb;
     if (out.fogWeight > 1e-5f)
@@ -275,7 +276,7 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
     const float smooth = t * t * (3 - 2 * t);
     const auto here = [exact](Kind kind, Biome biome) { return exact ? kind : LocalKind(kind, biome); };
     Look out{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0}};
-    out.air = {0, 0, {0, 0, 0}, 0};
+    out.air = {0, 0, {0, 0, 0}, 0, 0};
     float snowRain{};
     Color veil{0, 0, 0};
     for (int i = 0; i < kBiomes; ++i)
@@ -329,6 +330,7 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         const float under = local.fogWeight * (1 - air.fogWeight), weight = air.fogWeight + under;
         out.air.clouds += w * air.clouds;
         out.air.haze += w * air.haze * local.haze;
+        out.air.wind += w * air.wind;
         out.air.fogWeight += w * weight;
         out.air.fog = {out.air.fog.r + w * (air.fog.r * air.fogWeight + local.fog.r * under),
                        out.air.fog.g + w * (air.fog.g * air.fogWeight + local.fog.g * under),

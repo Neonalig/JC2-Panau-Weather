@@ -188,7 +188,9 @@ struct State
     // Graphics Options atmosphere: the export, the values sent last, and recent rain for the haze.
     GraphicsOptionsSetAtmosphereFn setAtmosphere{};
     bool atmosphereResolved{}, atmosphereSent{};
-    GraphicsOptionsAtmosphereV2 atmosphere{};
+    GraphicsOptionsAtmosphereV3 atmosphere{};
+    // Direction the wind blows towards, in radians from world x, drifting slowly.
+    float windAngle{};
     float washed{};
     float nextReport{};
     std::mt19937 random{GetTickCount()};
@@ -423,8 +425,10 @@ void Report(const Look& look, float hour)
     const auto& sent = state.atmosphere;
     if (state.atmosphereSent)
         std::snprintf(line, sizeof(line), "Graphics Options atmosphere: fog x%.2f, fog colour %.2f %.2f %.2f at %.0f%%, "
-            "clouds %.2f, haze x%.2f, fog height x%.2f.", sent.fogDensity, sent.fogColor[0], sent.fogColor[1],
-            sent.fogColor[2], sent.fogColorWeight * 100.0f, sent.cloudCoverage, sent.haze, sent.fogHeight);
+            "clouds %.2f, haze x%.2f, fog height x%.2f, precipitation %.2f (snow %.2f, dust %.2f), wind %.1f m/s "
+            "towards %.2f %.2f.", sent.fogDensity, sent.fogColor[0], sent.fogColor[1], sent.fogColor[2],
+            sent.fogColorWeight * 100.0f, sent.cloudCoverage, sent.haze, sent.fogHeight, sent.precipitation,
+            sent.snowShare, sent.dustShare, sent.windSpeed, sent.windDirection[0], sent.windDirection[1]);
     else
         std::snprintf(line, sizeof(line), "Graphics Options atmosphere: stock.");
     logFile.Write(line);
@@ -434,11 +438,12 @@ void Report(const Look& look, float hour)
 void ResolveAtmosphere()
 {
     state.atmosphereResolved = true;
+    state.windAngle = Roll() * 6.2831853f;
     const auto module = GetModuleHandleW(L"JC2GraphicsOptions.asi");
     state.setAtmosphere = module ? reinterpret_cast<GraphicsOptionsSetAtmosphereFn>(GetProcAddress(module,
         GRAPHICS_OPTIONS_SET_ATMOSPHERE)) : nullptr;
-    logFile.Write(state.setAtmosphere ? "Found Graphics Options. Its height fog, volumetric clouds and sky haze follow "
-        "the weather." : "Graphics Options 0.10.3 or later is not loaded. Its atmosphere is left alone.");
+    logFile.Write(state.setAtmosphere ? "Found Graphics Options. Its height fog, volumetric clouds, sky haze, "
+        "precipitation and sea follow the weather." : "Graphics Options is not loaded. Its atmosphere is left alone.");
 }
 
 /// <summary>Sends the atmosphere to Graphics Options when it changed, or restores stock when both the weather cycle
@@ -454,11 +459,19 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
         state.atmosphereSent = false;
         return;
     }
-    const auto next = AtmosphereFor(look, weatherDriven, heat, state.washed);
+    // The wind swings up to about 30 degrees either way over an hour and a half.
+    const float angle = state.windAngle + 0.5f * std::sin(state.elapsed / 900.0f);
+    const auto next = AtmosphereFor(look, weatherDriven, heat, state.washed, std::cos(angle), std::sin(angle));
     if (state.atmosphereSent && std::memcmp(&next, &state.atmosphere, sizeof(next)) == 0)
         return;
     state.atmosphere = next;
     state.atmosphereSent = state.setAtmosphere(reinterpret_cast<const GraphicsOptionsAtmosphereV1*>(&next)) != 0;
+    static bool refused{};
+    if (!state.atmosphereSent && !refused)
+    {
+        refused = true;
+        logFile.Write("Graphics Options refused the atmosphere. Graphics Options 0.12.0 or later is needed.");
+    }
 }
 
 /// Stores a capture result in the std::atomic<int> passed as context: 1 saved, 0 failed.

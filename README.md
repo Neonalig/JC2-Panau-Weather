@@ -6,7 +6,7 @@
 
 Varied weather that follows the biome, as in JC3 and JC4. Snow falls in the northern mountains, sandstorms blow and the air shimmers in the desert, thunderstorms roll over the jungle and fog settles in the morning. Fog, haze and sky colour follow the surroundings, and nights last long enough to play in.
 
-The mod drives the game's own cloud cover, precipitation, sky gradients and fog. No game file is replaced. With Graphics Options 0.10.3 or later, its Height Fog, Volumetric Clouds and sky haze follow the weather and biome too.
+The mod drives the game's own cloud cover, precipitation, sky gradients and fog. No game file is replaced. With Graphics Options 0.12.2 or later, its Height Fog, Volumetric Clouds, sky haze, Enhanced Precipitation and sea state follow the weather and biome too, with a slowly turning wind.
 
 ## Settings
 
