@@ -937,7 +937,7 @@ void Update(BYTE* environment)
     const float heat = std::clamp((hour - 9.0f) / 2.0f, 0.0f, 1.0f) * std::clamp((18.0f - hour) / 2.0f, 0.0f, 1.0f);
     shimmer::SetStrength(options.shimmer * state.biomes.share[static_cast<int>(Biome::Desert)] * heat *
         (1.0f - std::clamp(a.gloom * 1.5f, 0.0f, 1.0f)) * (1.0f - std::clamp(a.rain * 2.0f, 0.0f, 1.0f)));
-    SendAtmosphere(a, driveWeather, heat, hour);
+    SendAtmosphere(a, driveWeather, heat * state.biomes.share[static_cast<int>(Biome::Desert)], hour);
 
     if (logFile.Enabled() && state.elapsed >= state.nextReport)
     {

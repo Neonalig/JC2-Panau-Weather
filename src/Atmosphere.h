@@ -27,7 +27,8 @@ inline Color FogLight(float hour)
 
 /// <summary>Returns the Graphics Options atmosphere for a look.</summary>
 /// <param name="weather">False lets the volumetric clouds, precipitation and sea follow the game's rain.</param>
-/// <param name="heat">Hot hours of the day, 0 to 1. Raises the haze under a clear sky.</param>
+/// <param name="heat">Desert heat, 0 to 1: the hot hours of the day times the desert share. Raises the haze under a
+/// clear sky by up to 15%.</param>
 /// <param name="washed">Recent rain, 0 to 1. Lowers the haze.</param>
 /// <param name="windX">World x of the direction the wind blows towards.</param>
 /// <param name="windZ">World z of the direction the wind blows towards.</param>
@@ -60,7 +61,7 @@ inline GraphicsOptionsAtmosphereV4 AtmosphereFor(const Look& look, bool weather,
     out.windDirection[0] = windX;
     out.windDirection[1] = windZ;
     const float sun = 1.0f - std::clamp(look.gloom * 1.5f, 0.0f, 1.0f);
-    out.haze = std::clamp(look.air.haze * (1.0f + 0.3f * std::clamp(heat, 0.0f, 1.0f) * sun) *
+    out.haze = std::clamp(look.air.haze * (1.0f + 0.15f * std::clamp(heat, 0.0f, 1.0f) * sun) *
         (1.0f - 0.35f * std::clamp(washed, 0.0f, 1.0f)), 0.0f, 10.0f);
     return out;
 }

@@ -150,7 +150,8 @@ void Blending()
     Biomes desert;
     desert.share[0] = 0;
     desert.share[static_cast<int>(Biome::Desert)] = 1;
-    Check(Combine(desert, Kind::Clear, Kind::Clear, 1, false, true).tint.b < 1, "desert is warm");
+    Check(Combine(desert, Kind::Rain, Kind::Rain, 1, true, true).tint.b < 1, "desert rain is warm");
+    Check(Combine(desert, Kind::Clear, Kind::Clear, 1, false, true).tint.b == 1, "a clear desert keeps the stock tint");
     Biomes towards = Approach(Biomes{}, desert, 1, 0.1f);
     Check(Near(towards.share[static_cast<int>(Biome::Desert)], 0.1f, 1e-5f), "biomes blend over time");
 }
@@ -251,12 +252,14 @@ void Atmosphere()
     const auto rainy = AirOf(Biome::Temperate, Kind::Rain);
     Check(rainy.fogDensity > 1 && rainy.fogDensity < 10 && rainy.fogHeight > 0.6f, "rain thickens the fog a little");
     Check(AirOf(Biome::Desert, Kind::Sandstorm).fogDensity <= 50, "fog density stays in range");
-    const auto snow = AirOf(Biome::Snow, Kind::Clear);
+    const auto snow = AirOf(Biome::Snow, Kind::Rain);
     Check(snow.fogColor[0] > 0.8f && snow.fogColor[2] > 0.8f && snow.fogColorWeight > 0.3f && snow.fogDensity > 1.5f,
-        "snow fog is white and thick");
-    const auto desert = AirOf(Biome::Desert, Kind::Clear);
-    Check(desert.fogColor[0] > desert.fogColor[2] + 0.2f && desert.haze > 1.3f, "desert fog is warm and hazy");
-    Check(AirOf(Biome::Desert, Kind::Clear, 1).haze > desert.haze, "heat raises the haze");
+        "snowfall fog is white and thick");
+    const auto desert = AirOf(Biome::Desert, Kind::Overcast), grey = AirOf(Biome::Temperate, Kind::Overcast);
+    Check(desert.fogColor[0] - desert.fogColor[2] > grey.fogColor[0] - grey.fogColor[2] && desert.haze > grey.haze,
+        "overcast desert fog is warmer and hazier");
+    Check(AirOf(Biome::Desert, Kind::Clear).haze == 1, "a clear desert keeps the stock haze out of the heat");
+    Check(AirOf(Biome::Desert, Kind::Clear, 1).haze > AirOf(Biome::Desert, Kind::Clear).haze, "heat raises the haze");
     const auto city = AirOf(Biome::City, Kind::Clear);
     Check(city.fogColor[0] >= city.fogColor[1] && city.fogColor[1] > city.fogColor[2], "city smog is yellow grey");
     Check(AirOf(Biome::Temperate, Kind::Clear, 0, 1).haze < clear.haze, "rain washes the haze out");
@@ -280,17 +283,59 @@ void Atmosphere()
     Biomes half;
     half.share[0] = 0.5f;
     half.share[static_cast<int>(Biome::Snow)] = 0.5f;
-    const auto mixed = AtmosphereFor(Combine(half, Kind::Clear, Kind::Clear, 1, true, true), true, 0, 0);
-    Check(mixed.fogColorWeight > 0 && mixed.fogColorWeight < snow.fogColorWeight, "biomes blend the fog colour");
+    const auto mixed = AtmosphereFor(Combine(half, Kind::Overcast, Kind::Overcast, 1, true, true), true, 0, 0);
+    const auto snowOvercast = AirOf(Biome::Snow, Kind::Overcast);
+    Check(mixed.fogColor[2] > grey.fogColor[2] && mixed.fogColor[2] < snowOvercast.fogColor[2],
+        "biomes blend the fog colour");
     const auto fading = AtmosphereFor(Combine(Only(Biome::Temperate), Kind::Clear, Kind::Overcast, 0.5f, true, true),
         true, 0, 0);
     Check(fading.cloudCoverage > clear.cloudCoverage && fading.cloudCoverage < 0.8f, "weather changes blend clouds");
     const auto held = AtmosphereFor(Combine(Only(Biome::Snow), Kind::Clear, Kind::Clear, 1, false, true), false, 0, 0);
-    Check(held.cloudCoverage < 0 && held.fogColorWeight > 0.3f, "without the cycle clouds follow the game's rain");
+    Check(held.cloudCoverage < 0 && held.fogColorWeight == 0, "without the cycle clouds follow the game's rain");
     const auto stock = AtmosphereFor(Combine(Biomes{}, Kind::Clear, Kind::Clear, 1, false, false), false, 0, 0);
     Check(stock.fogDensity == 1 && stock.fogColorWeight == 0 && stock.haze == 1 && stock.cloudCoverage < 0 &&
         stock.fogHeight == 1,
         "vanilla is the stock atmosphere");
+}
+
+/// Every weather in every biome at night, dawn, midday and dusk, against the range each should send.
+void AtmosphereTable()
+{
+    char name[160];
+    for (int k = 0; k < kKinds; ++k)
+        for (int b = 0; b < kBiomes; ++b)
+            for (const float hour : {0.0f, 7.0f, 13.0f, 19.0f})
+            {
+                const auto kind = static_cast<Kind>(k);
+                const auto biome = static_cast<Biome>(b);
+                const Look look = Combine(Only(biome), kind, kind, 1, true, true);
+                const float heat = biome == Biome::Desert && hour == 13 ? 1.0f : 0.0f;
+                const auto air = AtmosphereFor(look, true, heat, 0, 0.8f, 0.6f, false, hour);
+                std::snprintf(name, sizeof(name), "%s in %s at %02.0f:00", KindName(kind), BiomeName(biome), hour);
+                const auto check = [&](bool condition, const char* what) {
+                    char line[224];
+                    std::snprintf(line, sizeof(line), "%s: %s", name, what);
+                    Check(condition, line);
+                };
+                check(air.fogDensity >= 0 && air.fogDensity <= 50 && air.haze >= 0 && air.haze <= 10 &&
+                    air.fogColorWeight >= 0 && air.fogColorWeight <= 1, "values in range");
+                check(std::max({air.fogColor[0], air.fogColor[1], air.fogColor[2]}) <= 1, "fog colour in range");
+                if (hour == 0)
+                    check(std::max({air.fogColor[0], air.fogColor[1], air.fogColor[2]}) <= 0.2f, "night fog is dim");
+                if (kind == Kind::Clear || kind == Kind::Cloudy)
+                {
+                    check(look.fogDensity <= 1 && look.fogDistance >= 1, "game fog at or below stock");
+                    check(air.fogDensity <= 1.0001f, "height fog at or below stock");
+                    check(air.haze <= (biome == Biome::Desert ? 1.15f : 1.0f) + 1e-4f, "haze at or below stock");
+                    check(air.fogColorWeight <= (biome == Biome::City ? 0.15f : 0.0f), "fog takes the sky colour");
+                }
+                const Kind local = LocalKind(kind, biome);
+                if (local == Kind::Rain || local == Kind::Thunderstorm || local == Kind::Snowfall ||
+                    local == Kind::Blizzard || local == Kind::Fog)
+                    check(air.fogDensity > 1.5f && look.fogDistance < 1, "bad weather thickens the fog");
+                if (local == Kind::Fog)
+                    check(air.fogDensity > 20 && air.fogHeight < 0.3f, "fog lies thick and low");
+            }
 }
 
 void Tables()
@@ -460,6 +505,7 @@ int main()
     Blending();
     Transitions();
     Atmosphere();
+    AtmosphereTable();
     Precipitation();
     Tables();
     Stock();

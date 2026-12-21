@@ -59,7 +59,7 @@ inline Air KindAir(Kind kind)
 {
     switch (kind)
     {
-    case Kind::Cloudy: return {0.45f, 1.1f, {}, 0, 6};
+    case Kind::Cloudy: return {0.45f, 1.0f, {}, 0, 6};
     case Kind::Overcast: return {0.8f, 1.2f, {0.52f, 0.55f, 0.58f}, 0.45f, 8};
     case Kind::Rain: return {0.9f, 0.9f, {0.45f, 0.48f, 0.52f}, 0.6f, 9};
     case Kind::Thunderstorm: return {1.0f, 0.9f, {0.35f, 0.37f, 0.42f}, 0.7f, 16};
@@ -129,7 +129,7 @@ inline Look KindLook(Kind kind)
 {
     switch (kind)
     {
-    case Kind::Cloudy: return {0.95f, 0, 0, 0.2f, 1.15f, 0.9f, 0.95f, 0, 3, 3, 1, {}, 0.2f};
+    case Kind::Cloudy: return {0.95f, 0, 0, 0.1f, 1, 1, 0.95f, 0, 3, 3, 1};
     case Kind::Overcast: return {1.3f, 0, 0, 0.65f, 1.6f, 0.65f, 0.8f, 0.1f, 3, 3, 1, {}, 0.5f};
     case Kind::Rain: return {1.45f, 0.85f, 0, 0.3f, 1.8f, 0.5f, 0.8f, 0.25f, 2.0f, 3.5f, 1.2f};
     case Kind::Thunderstorm: return {1.7f, 1.0f, 0, 0.35f, 2.2f, 0.4f, 0.7f, 0.35f, 1.6f, 7.0f, 1.4f};
@@ -156,6 +156,43 @@ inline Look BiomeLook(Biome biome)
     case Biome::City: return {1, 0, 0, 0, 1.3f, 0.85f, 1, 0, 3, 3, 1, {1.04f, 1.0f, 0.92f}};
     default: return {};
     }
+}
+
+/// <summary>Returns how much of a biome's fog, haze, tint and fog colour a weather type lets through, 0 to 1.</summary>
+/// <remarks>Clear and Cloudy keep the stock distance, so a bright day stays crisp in every biome. The city keeps a
+/// faint smog colour in any weather, see CitySmog.</remarks>
+inline float KindMurk(Kind kind)
+{
+    switch (kind)
+    {
+    case Kind::Clear:
+    case Kind::Cloudy: return 0;
+    case Kind::Overcast: return 0.6f;
+    default: return 1;
+    }
+}
+
+/// <summary>Least share of the city's fog colour weight shown in any weather.</summary>
+constexpr float CitySmog = 0.3f;
+
+/// <summary>Returns a biome look with its fog, tint and whitening scaled towards neutral by murk.</summary>
+inline Look Murky(const Look& place, float murk)
+{
+    Look out = place;
+    out.fogDensity = 1 + (place.fogDensity - 1) * murk;
+    out.fogDistance = 1 + (place.fogDistance - 1) * murk;
+    out.tint = Lerp(Color{}, place.tint, murk);
+    out.whiten = place.whiten * murk;
+    return out;
+}
+
+/// <summary>Returns a biome atmosphere with its haze and fog colour weight scaled towards neutral by murk.</summary>
+inline Air Murky(const Air& local, Biome biome, float murk)
+{
+    Air out = local;
+    out.haze = 1 + (local.haze - 1) * murk;
+    out.fogWeight = local.fogWeight * (biome == Biome::City ? std::max(murk, CitySmog) : murk);
+    return out;
 }
 
 /// <summary>Returns the weather type that stands in for a kind inside a biome.</summary>
@@ -303,7 +340,9 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
             (a.whiten * (1 - smooth) + b.whiten * smooth + 1e-6f) : smooth);
         a.whiten += (b.whiten - a.whiten) * smooth;
         a.dust += (b.dust - a.dust) * smooth;
-        const Look place = biomeLighting ? BiomeLook(biome) : Look{};
+        const float murk = KindMurk(here(from, biome)) +
+            (KindMurk(here(to, biome)) - KindMurk(here(from, biome))) * smooth;
+        const Look place = biomeLighting ? Murky(BiomeLook(biome), murk) : Look{};
         out.cover += w * a.cover;
         out.rain += w * a.rain;
         snowRain += w * a.rain * a.snow;
@@ -326,7 +365,7 @@ inline Look Combine(const Biomes& biomes, Kind from, Kind to, float progress, bo
         out.snowSky += w * place.snowSky;
         // Weather fog colour lies over the biome's.
         const Air air = weather ? Mix(KindAir(here(from, biome)), KindAir(here(to, biome)), smooth) : Air{};
-        const Air local = biomeLighting ? BiomeAir(biome) : Air{};
+        const Air local = biomeLighting ? Murky(BiomeAir(biome), biome, murk) : Air{};
         const float under = local.fogWeight * (1 - air.fogWeight), weight = air.fogWeight + under;
         out.air.clouds += w * air.clouds;
         out.air.haze += w * air.haze * local.haze;
