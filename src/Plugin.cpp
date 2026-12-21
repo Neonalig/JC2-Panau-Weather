@@ -452,7 +452,7 @@ void ResolveAtmosphere()
 
 /// <summary>Sends the atmosphere to Graphics Options when it changed, or restores stock when both the weather cycle
 /// and biome lighting are Vanilla.</summary>
-void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
+void SendAtmosphere(const Look& look, bool weatherDriven, float heat, float hour)
 {
     if (!state.setAtmosphere)
         return;
@@ -468,7 +468,7 @@ void SendAtmosphere(const Look& look, bool weatherDriven, float heat)
     // The wind swings up to about 30 degrees either way over an hour and a half.
     const float angle = state.windAngle + 0.5f * std::sin(state.elapsed / 900.0f);
     const auto next = AtmosphereFor(look, weatherDriven, heat, state.washed, std::cos(angle), std::sin(angle),
-        instant);
+        instant, hour);
     if (state.atmosphereSent && std::memcmp(&next, &state.atmosphere, sizeof(next)) == 0)
         return;
     state.atmosphere = next;
@@ -937,7 +937,7 @@ void Update(BYTE* environment)
     const float heat = std::clamp((hour - 9.0f) / 2.0f, 0.0f, 1.0f) * std::clamp((18.0f - hour) / 2.0f, 0.0f, 1.0f);
     shimmer::SetStrength(options.shimmer * state.biomes.share[static_cast<int>(Biome::Desert)] * heat *
         (1.0f - std::clamp(a.gloom * 1.5f, 0.0f, 1.0f)) * (1.0f - std::clamp(a.rain * 2.0f, 0.0f, 1.0f)));
-    SendAtmosphere(a, driveWeather, heat);
+    SendAtmosphere(a, driveWeather, heat, hour);
 
     if (logFile.Enabled() && state.elapsed >= state.nextReport)
     {

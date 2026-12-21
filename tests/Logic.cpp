@@ -268,6 +268,15 @@ void Atmosphere()
         sand.fogColor[2] > 0.55f && sand.haze > 1.5f &&
         sand.haze < 3 && sand.fogDensity < 30, "sandstorm dust is pale tan and thinner than fog");
 
+    const Color noon = FogLight(12), dusk = FogLight(18.5f), dawn = FogLight(6.2f), midnight = FogLight(0);
+    Check(noon.r == 1 && noon.g == 1 && noon.b == 1, "day fog keeps its colour");
+    Check(dusk.r > dusk.b + 0.2f && dawn.r > dawn.b + 0.2f && dusk.r < 1, "dawn and dusk fog is warm and dimmer");
+    Check(midnight.b > midnight.r && midnight.b < 0.25f && FogLight(23.5f).b == midnight.b, "night fog is dim blue");
+    const auto nightFog = AtmosphereFor(Combine(Only(Biome::Temperate), Kind::Fog, Kind::Fog, 1, true, true), true, 0, 0,
+        0.8f, 0.6f, false, 19.9f);
+    Check(nightFog.fogColor[0] < 0.2f && nightFog.fogColor[2] > nightFog.fogColor[0] && nightFog.fogDensity == fog.fogDensity,
+        "fog at 19:53 is dark and blue, as thick as by day");
+
     Biomes half;
     half.share[0] = 0.5f;
     half.share[static_cast<int>(Biome::Snow)] = 0.5f;
